@@ -14,7 +14,11 @@ SkyBook helps people:
 - Sort by recommended, price, top rated, or seats
 - Flight cards with route, times, duration, price, seats left, and ratings
 - Rate-a-flight control (saved by the API)
-- Booking form with confirmation and booking reference
+- Richer 3-step booking flow:
+  - Passenger details and contact email
+  - Seat selection map with taken/available seats
+  - Mock payment method (card / PayPal / mobile money)
+- Confirmation receipt with booking reference and assigned seats
 - "My Bookings" page with cancellation support
 - Responsive UI
 
@@ -57,8 +61,9 @@ Then open `http://localhost:4000`.
 | --- | --- | --- |
 | GET | `/api/health` | Health check |
 | GET | `/api/flights` | List flights with live ratings/seats |
+| GET | `/api/flights/:id/seats` | Seat map availability for a flight |
 | GET | `/api/bookings` | List bookings |
-| POST | `/api/bookings` | Create booking (`flightId`, `passengers`, `customerName`, `email`) |
+| POST | `/api/bookings` | Create booking (`flightId`, `passengers`, `email`, `paymentMethod`, `passengerDetails`) |
 | POST | `/api/bookings/:id/cancel` | Cancel a booking |
 | POST | `/api/flights/:id/ratings` | Add rating (`rating`: 1–5) |
 

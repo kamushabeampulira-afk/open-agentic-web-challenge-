@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 import { api } from "./api";
+import RecommendationsPanel from "./components/RecommendationsPanel";
 
 function Stars({ value }) {
   const full = Math.floor(value);
@@ -30,7 +31,9 @@ export default function App() {
   const [flights, setFlights] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [view, setView] = useState("flights"); // flights | bookings
-  const [query, setQuery] = useState({ from: "", to: "", date: "" });
+  const [query, setQuery] = useState({ from: "", to: "", date: "", returnDate: "" });
+  const [tripType, setTripType] = useState("one-way");
+  const [filters, setFilters] = useState({ airline: "", maxPrice: "", time: "any", minRating: "", stops: "any" });
   const [sortBy, setSortBy] = useState("recommended");
   const [selected, setSelected] = useState(null);
   const [bookingForm, setBookingForm] = useState(emptyBooking);
@@ -78,6 +81,18 @@ export default function App() {
     return Array.from(s).sort();
   }, [flights]);
 
+  const airlines = useMemo(() => {
+    const s = new Set(flights.map((f) => f.airline));
+    return Array.from(s).sort();
+  }, [flights]);
+
+  function departureBucket(time) {
+    const hour = Number(String(time).split(":")[0]);
+    if (hour >= 5 && hour < 12) return "morning";
+    if (hour >= 12 && hour < 18) return "afternoon";
+    return "evening";
+  }
+
   const filtered = useMemo(() => {
     let list = flights.filter((f) => {
       const matchFrom = query.from
@@ -89,7 +104,13 @@ export default function App() {
           f.toCode.toLowerCase().includes(query.to.toLowerCase())
         : true;
       const matchDate = query.date ? f.date === query.date : true;
-      return matchFrom && matchTo && matchDate;
+      const matchAirline = filters.airline ? f.airline === filters.airline : true;
+      const matchPrice = filters.maxPrice ? f.price <= Number(filters.maxPrice) : true;
+      const matchTime = filters.time === "any" ? true : departureBucket(f.departure) === filters.time;
+      const matchRating = filters.minRating ? f.rating >= Number(filters.minRating) : true;
+      const matchStops = filters.stops === "any" ? true : filters.stops === "nonstop" ? f.stops === "Non-stop" : f.stops !== "Non-stop";
+
+      return matchFrom && matchTo && matchDate && matchAirline && matchPrice && matchTime && matchRating && matchStops;
     });
 
     if (sortBy === "price-low") list = [...list].sort((a, b) => a.price - b.price);
@@ -99,7 +120,13 @@ export default function App() {
     else list = [...list].sort((a, b) => b.rating * 20 - b.price / 50 - (a.rating * 20 - a.price / 50));
 
     return list;
-  }, [flights, query, sortBy]);
+  }, [flights, query, filters, sortBy]);
+
+  function clearAll() {
+    setQuery({ from: "", to: "", date: "", returnDate: "" });
+    setFilters({ airline: "", maxPrice: "", time: "any", minRating: "", stops: "any" });
+    setSortBy("recommended");
+  }
 
   async function openBooking(flight) {
     setSelected(flight);
@@ -289,6 +316,21 @@ export default function App() {
                 Compare available flights, check real traveler ratings, and book the one that fits you.
               </p>
 
+              <div className="trip-toggle">
+                <button
+                  className={tripType === "one-way" ? "active" : ""}
+                  onClick={() => { setTripType("one-way"); setQuery((q) => ({ ...q, returnDate: "" })); }}
+                >
+                  One-way
+                </button>
+                <button
+                  className={tripType === "round-trip" ? "active" : ""}
+                  onClick={() => setTripType("round-trip")}
+                >
+                  Round-trip
+                </button>
+              </div>
+
               <div className="search-bar">
                 <label className="field">
                   <span>From</span>
@@ -322,17 +364,70 @@ export default function App() {
                     onChange={(e) => setQuery({ ...query, date: e.target.value })}
                   />
                 </label>
+                {tripType === "round-trip" && (
+                  <label className="field">
+                    <span>Return</span>
+                    <input
+                      type="date"
+                      value={query.returnDate}
+                      min={query.date || undefined}
+                      onChange={(e) => setQuery({ ...query, returnDate: e.target.value })}
+                    />
+                  </label>
+                )}
                 <div className="field">
                   <span>&nbsp;</span>
-                  <button
-                    className="btn secondary"
-                    onClick={() => setQuery({ from: "", to: "", date: "" })}
-                  >
-                    Clear
-                  </button>
+                  <button className="btn secondary" onClick={clearAll}>Clear</button>
                 </div>
               </div>
+
+              <div className="filter-bar">
+                <label className="field">
+                  <span>Airline</span>
+                  <select value={filters.airline} onChange={(e) => setFilters({ ...filters, airline: e.target.value })}>
+                    <option value="">All airlines</option>
+                    {airlines.map((a) => <option key={a} value={a}>{a}</option>)}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Max price</span>
+                  <select value={filters.maxPrice} onChange={(e) => setFilters({ ...filters, maxPrice: e.target.value })}>
+                    <option value="">Any price</option>
+                    <option value="200">Under $200</option>
+                    <option value="400">Under $400</option>
+                    <option value="600">Under $600</option>
+                    <option value="800">Under $800</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Departure</span>
+                  <select value={filters.time} onChange={(e) => setFilters({ ...filters, time: e.target.value })}>
+                    <option value="any">Any time</option>
+                    <option value="morning">Morning (before 12)</option>
+                    <option value="afternoon">Afternoon (12–18)</option>
+                    <option value="evening">Evening (after 18)</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Min rating</span>
+                  <select value={filters.minRating} onChange={(e) => setFilters({ ...filters, minRating: e.target.value })}>
+                    <option value="">Any rating</option>
+                    <option value="4">4.0+</option>
+                    <option value="4.5">4.5+</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Stops</span>
+                  <select value={filters.stops} onChange={(e) => setFilters({ ...filters, stops: e.target.value })}>
+                    <option value="any">Any</option>
+                    <option value="nonstop">Non-stop</option>
+                    <option value="connecting">Connecting</option>
+                  </select>
+                </label>
+              </div>
             </section>
+
+            <RecommendationsPanel onBook={openBooking} />
 
             <section className="results">
               <div className="results-head">

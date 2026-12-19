@@ -22,4 +22,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ rating }),
     }),
+  getRecommendations: (text) =>
+    request("/api/recommendations", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
 };

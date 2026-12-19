@@ -9,6 +9,7 @@ import {
   cancelBooking,
   addRating,
 } from "./store.js";
+import { parsePreferences, recommendFlights } from "./recommendations.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -58,6 +59,18 @@ app.post("/api/flights/:id/ratings", (req, res) => {
   try {
     const flight = addRating(req.params.id, req.body?.rating);
     res.status(201).json(flight);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post("/api/recommendations", (req, res) => {
+  try {
+    const request = req.body || {};
+    const prefs = request.text
+      ? parsePreferences(request.text)
+      : request.preferences || {};
+    res.json(recommendFlights(prefs));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

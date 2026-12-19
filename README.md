@@ -10,8 +10,10 @@ SkyBook helps people:
 
 ## Demo features
 
-- Flight search and filters (from / to / date)
+- Flight search and filters (from / to / date, one-way/round-trip)
+- Extra filters: airline, max price, departure time, minimum rating, stops
 - Sort by recommended, price, top rated, or seats
+- **Agentic Smart Flight Finder**: describe preferences in plain English (budget, rating, route, airline, time of day) and get ranked recommendations with reasons
 - Flight cards with route, times, duration, price, seats left, and ratings
 - Rate-a-flight control (saved by the API)
 - Richer 3-step booking flow:
@@ -66,12 +68,15 @@ Then open `http://localhost:4000`.
 | POST | `/api/bookings` | Create booking (`flightId`, `passengers`, `email`, `paymentMethod`, `passengerDetails`) |
 | POST | `/api/bookings/:id/cancel` | Cancel a booking |
 | POST | `/api/flights/:id/ratings` | Add rating (`rating`: 1–5) |
+| POST | `/api/recommendations` | Agentic recommendations (`text` prompt or structured `preferences`) |
 
 ## Project structure
 
 ```text
 src/
   api.js            # Frontend API client
+  components/
+    RecommendationsPanel.jsx # Agentic flight finder UI
   data/flights.js   # Starter flight catalog
   App.jsx           # Main app UI and booking logic
   App.css           # App styles
@@ -79,6 +84,7 @@ src/
   main.jsx          # React entry point
 server/
   index.js          # Express API server + serves production build
+  recommendations.js# Preference parsing + recommendation scoring
   store.js          # Data/persistence helpers
   data/db.json      # Runtime data (gitignored)
 ```

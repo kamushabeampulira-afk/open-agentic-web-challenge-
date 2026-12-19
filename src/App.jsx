@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import "./App.css";
-import { api } from "./api";
+import { api, clearToken, setToken } from "./api";
 import RecommendationsPanel from "./components/RecommendationsPanel";
 
 function Stars({ value }) {
@@ -41,7 +41,13 @@ export default function App() {
   const [availableSeats, setAvailableSeats] = useState([]);
   const [confirmedBooking, setConfirmedBooking] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [ratingPick, setRatingPick] = useState({}); // flightId -> pending rating
+  const [user, setUser] = useState(null);
+  const [showAuth, setShowAuth] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
+  const [authForm, setAuthForm] = useState({ name: "", email: "", password: "" });
+  const [reviewOpen, setReviewOpen] = useState(null);
+  const [reviews, setReviews] = useState({}); // flightId -> reviews
+  const [reviewForm, setReviewForm] = useState({ rating: "", text: "", author: "" });
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -63,7 +69,19 @@ export default function App() {
   }
 
   useEffect(() => {
-    loadData();
+    async function init() {
+      if (api.getToken()) {
+        try {
+          const me = await api.me();
+          if (me.user) setUser(me.user);
+          else clearToken();
+        } catch {
+          clearToken();
+        }
+      }
+      await loadData();
+    }
+    init();
   }, []);
 
   useEffect(() => {
@@ -229,20 +247,79 @@ export default function App() {
     }
   }
 
-  async function submitRating(flightId) {
-    const value = Number(ratingPick[flightId]);
-    if (!value || value < 1 || value > 5) {
-      setNotice({ type: "error", text: "Pick a rating from 1 to 5." });
-      return;
-    }
+  async function submitAuth(e) {
+    e.preventDefault();
+    if (busy) return;
     setBusy(true);
     try {
-      await api.rateFlight(flightId, value);
-      setRatingPick((p) => ({ ...p, [flightId]: "" }));
-      setNotice({ type: "success", text: "Thanks for rating this flight!" });
+      const payload = authMode === "signup"
+        ? { name: authForm.name.trim(), email: authForm.email.trim(), password: authForm.password }
+        : { email: authForm.email.trim(), password: authForm.password };
+      const result = authMode === "signup"
+        ? await api.signup(payload)
+        : await api.login(payload);
+      setToken(result.token);
+      setUser(result.user);
+      setShowAuth(false);
+      setAuthForm({ name: "", email: "", password: "" });
+      setNotice({ type: "success", text: `Welcome, ${result.user.name}!` });
       await loadData();
     } catch (err) {
-      setNotice({ type: "error", text: err.message || "Could not save rating" });
+      setNotice({ type: "error", text: err.message || "Could not sign in" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    try {
+      await api.logout();
+    } catch {
+      // Logging out locally is enough even if the server call fails.
+    }
+    clearToken();
+    setUser(null);
+    setReviewOpen(null);
+    setNotice({ type: "success", text: "You are logged out." });
+    await loadData();
+  }
+
+  async function toggleReviews(flightId) {
+    if (reviewOpen === flightId) {
+      setReviewOpen(null);
+      return;
+    }
+    setReviewOpen(flightId);
+    setReviewForm({ rating: "", text: "", author: user?.name || "" });
+    if (!reviews[flightId]) {
+      try {
+        const data = await api.getReviews(flightId);
+        setReviews((prev) => ({ ...prev, [flightId]: data }));
+      } catch (err) {
+        setNotice({ type: "error", text: err.message || "Could not load reviews" });
+      }
+    }
+  }
+
+  async function submitReview(e, flightId) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try {
+      const review = await api.createReview(flightId, {
+        rating: Number(reviewForm.rating),
+        text: reviewForm.text.trim(),
+        author: reviewForm.author.trim(),
+      });
+      setReviews((prev) => ({
+        ...prev,
+        [flightId]: [review, ...(prev[flightId] || []).filter((r) => r.id !== review.id)],
+      }));
+      setReviewForm({ rating: "", text: "", author: user?.name || "" });
+      setNotice({ type: "success", text: "Thanks for sharing your review!" });
+      await loadData();
+    } catch (err) {
+      setNotice({ type: "error", text: err.message || "Could not post review" });
     } finally {
       setBusy(false);
     }
@@ -286,6 +363,29 @@ export default function App() {
             {bookings.length > 0 && <span className="badge">{bookings.length}</span>}
           </button>
         </nav>
+        <div className="header-actions">
+          {user ? (
+            <>
+              <span className="account-name">Hi, {user.name}</span>
+              <button className="btn small secondary" onClick={logout}>Log out</button>
+            </>
+          ) : (
+            <>
+              <button
+                className="btn small secondary"
+                onClick={() => { setAuthMode("login"); setShowAuth(true); }}
+              >
+                Log in
+              </button>
+              <button
+                className="btn small primary"
+                onClick={() => { setAuthMode("signup"); setShowAuth(true); }}
+              >
+                Sign up
+              </button>
+            </>
+          )}
+        </div>
       </header>
 
       {notice && (
@@ -488,6 +588,11 @@ export default function App() {
                         <div className="rating-row">
                           <Stars value={f.rating} />
                           <span className="rating-count">({f.ratingCount})</span>
+                          {f.reviewCount > 0 && (
+                            <span className="review-count">
+                              {f.reviewCount} review{f.reviewCount === 1 ? "" : "s"}
+                            </span>
+                          )}
                         </div>
                         <div className={`seats ${f.seatsAvailable === 0 ? "soldout" : f.seatsAvailable < 10 ? "low" : ""}`}>
                           {f.seatsAvailable === 0
@@ -502,23 +607,73 @@ export default function App() {
                           {f.seatsAvailable === 0 ? "Unavailable" : "Book flight"}
                         </button>
 
-                        <div className="rate-box">
-                          <label>
-                            <span>Rate this flight</span>
-                            <div className="rate-controls">
-                              <select
-                                value={ratingPick[f.id] || ""}
-                                onChange={(e) => setRatingPick((p) => ({ ...p, [f.id]: e.target.value }))}
-                              >
-                                <option value="">Score</option>
-                                {[5, 4, 3, 2, 1].map((n) => (
-                                  <option key={n} value={n}>{n} ★</option>
+                        <button className="reviews-trigger" onClick={() => toggleReviews(f.id)}>
+                          💬 {reviewOpen === f.id ? "Hide reviews" : `Reviews (${f.reviewCount || 0})`}
+                        </button>
+
+                        {reviewOpen === f.id && (
+                          <div className="reviews-panel">
+                            <h4>Traveler reviews</h4>
+                            {(reviews[f.id] || []).length === 0 ? (
+                              <p className="muted small">No reviews yet. Be the first to share your experience.</p>
+                            ) : (
+                              <div className="review-list">
+                                {(reviews[f.id] || []).map((r) => (
+                                  <article className="review-item" key={r.id}>
+                                    <div className="review-item-top">
+                                      <strong>{r.author}</strong>
+                                      <span className="stars compact" aria-label={`Rating ${r.rating} out of 5`}>
+                                        {"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}
+                                      </span>
+                                      <time>{new Date(r.createdAt).toLocaleDateString()}</time>
+                                    </div>
+                                    <p>{r.text}</p>
+                                  </article>
                                 ))}
-                              </select>
-                              <button className="btn small" onClick={() => submitRating(f.id)}>Rate</button>
-                            </div>
-                          </label>
-                        </div>
+                              </div>
+                            )}
+                            <form className="review-form" onSubmit={(e) => submitReview(e, f.id)}>
+                              <div className="review-form-row">
+                                <label className="field">
+                                  <span>Your rating</span>
+                                  <select
+                                    value={reviewForm.rating}
+                                    onChange={(e) => setReviewForm({ ...reviewForm, rating: e.target.value })}
+                                    required
+                                  >
+                                    <option value="">Stars</option>
+                                    {[5, 4, 3, 2, 1].map((n) => (
+                                      <option key={n} value={n}>{n} ★</option>
+                                    ))}
+                                  </select>
+                                </label>
+                                {!user && (
+                                  <label className="field">
+                                    <span>Your name</span>
+                                    <input
+                                      value={reviewForm.author}
+                                      onChange={(e) => setReviewForm({ ...reviewForm, author: e.target.value })}
+                                      placeholder="Optional"
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                              <label className="field">
+                                <span>{user ? `Posting as ${user.name}` : "Your review"}</span>
+                                <textarea
+                                  rows="3"
+                                  value={reviewForm.text}
+                                  onChange={(e) => setReviewForm({ ...reviewForm, text: e.target.value })}
+                                  placeholder="What was your experience like?"
+                                  required
+                                />
+                              </label>
+                              <button className="btn primary small" disabled={busy}>
+                                {busy ? "Posting…" : "Post review"}
+                              </button>
+                            </form>
+                          </div>
+                        )}
                       </div>
                     </article>
                   ))}
@@ -533,7 +688,11 @@ export default function App() {
             <div className="results-head">
               <div>
                 <h2>My bookings</h2>
-                <p className="muted">Your booked flights are saved on this device.</p>
+                <p className="muted">
+                  {user
+                    ? "Your booked flights are saved to your account."
+                    : "Guest bookings are saved on this device. Log in to keep them with your account."}
+                </p>
               </div>
             </div>
 
@@ -541,7 +700,17 @@ export default function App() {
               <div className="empty">
                 <h3>No bookings yet</h3>
                 <p>Find a flight you like and book it in a few clicks.</p>
-                <button className="btn primary" onClick={() => setView("flights")}>Browse flights</button>
+                <div className="empty-actions">
+                  <button className="btn primary" onClick={() => setView("flights")}>Browse flights</button>
+                  {!user && (
+                    <button
+                      className="btn secondary"
+                      onClick={() => { setAuthMode("login"); setShowAuth(true); }}
+                    >
+                      Log in to see saved bookings
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="booking-list">
@@ -574,6 +743,79 @@ export default function App() {
           </section>
         )}
       </main>
+
+      {showAuth && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Account access">
+          <div className="modal">
+            <div className="modal-head">
+              <div>
+                <p className="eyebrow">Your SkyBook account</p>
+                <h2>{authMode === "signup" ? "Create an account" : "Welcome back"}</h2>
+                <p className="muted">Keep your bookings and reviews together.</p>
+              </div>
+              <button className="icon-btn" onClick={() => setShowAuth(false)} aria-label="Close">×</button>
+            </div>
+
+            <div className="auth-tabs">
+              <button
+                className={authMode === "login" ? "active" : ""}
+                onClick={() => setAuthMode("login")}
+              >
+                Log in
+              </button>
+              <button
+                className={authMode === "signup" ? "active" : ""}
+                onClick={() => setAuthMode("signup")}
+              >
+                Sign up
+              </button>
+            </div>
+
+            <form className="booking-form" onSubmit={submitAuth}>
+              {authMode === "signup" && (
+                <label className="field">
+                  <span>Name</span>
+                  <input
+                    value={authForm.name}
+                    onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
+                    placeholder="Your name"
+                    required
+                  />
+                </label>
+              )}
+              <label className="field">
+                <span>Email</span>
+                <input
+                  type="email"
+                  value={authForm.email}
+                  onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
+                  placeholder="you@example.com"
+                  required
+                />
+              </label>
+              <label className="field">
+                <span>Password</span>
+                <input
+                  type="password"
+                  value={authForm.password}
+                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                  placeholder="At least 6 characters"
+                  minLength="6"
+                  required
+                />
+              </label>
+              <div className="modal-actions">
+                <button type="button" className="btn secondary" onClick={() => setShowAuth(false)}>
+                  Cancel
+                </button>
+                <button className="btn primary" disabled={busy}>
+                  {busy ? "Saving…" : authMode === "signup" ? "Create account" : "Log in"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {selected && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Book flight">

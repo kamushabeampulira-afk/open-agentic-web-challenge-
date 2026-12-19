@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { initialFlights } from "../src/data/flights.js";
+import { hashPassword, verifyPassword, makeToken } from "./auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_FILE = path.join(__dirname, "data", "db.json");
@@ -13,19 +14,22 @@ for (let row = 1; row <= SEAT_ROWS; row += 1) {
   for (const letter of SEAT_LETTERS) ALL_SEATS.push(`${row}${letter}`);
 }
 
+function emptyData() {
+  return { bookings: [], ratings: {}, users: [], sessions: {}, reviews: [] };
+}
+
 function ensureFile() {
   if (fs.existsSync(DATA_FILE)) return;
-  const seed = { bookings: [], ratings: {} };
   fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-  fs.writeFileSync(DATA_FILE, JSON.stringify(seed, null, 2));
+  fs.writeFileSync(DATA_FILE, JSON.stringify(emptyData(), null, 2));
 }
 
 function read() {
   ensureFile();
   try {
-    return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+    return { ...emptyData(), ...JSON.parse(fs.readFileSync(DATA_FILE, "utf8")) };
   } catch {
-    return { bookings: [], ratings: {} };
+    return emptyData();
   }
 }
 
@@ -33,14 +37,24 @@ function write(data) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
+function publicUser(user) {
+  if (!user) return null;
+  return { id: user.id, name: user.name, email: user.email };
+}
+
 export function getFlights() {
   const data = read();
   const bookings = data.bookings || [];
+  const reviews = data.reviews || [];
 
   return initialFlights.map((flight) => {
     const custom = data.ratings?.[flight.id] || {};
-    const ratingCount = (flight.ratingCount || 0) + (custom.count || 0);
-    const totalScore = flight.rating * (flight.ratingCount || 0) + (custom.total || 0);
+    const flightReviews = reviews.filter((r) => r.flightId === flight.id);
+    const ratingCount = (flight.ratingCount || 0) + (custom.count || 0) + flightReviews.length;
+    const totalScore =
+      flight.rating * (flight.ratingCount || 0) +
+      (custom.total || 0) +
+      flightReviews.reduce((sum, r) => sum + Number(r.rating), 0);
     const rating = ratingCount ? Math.round((totalScore / ratingCount) * 10) / 10 : flight.rating;
 
     const bookedSeats = bookings
@@ -51,6 +65,7 @@ export function getFlights() {
       ...flight,
       rating,
       ratingCount,
+      reviewCount: flightReviews.length,
       seatsAvailable: Math.max(0, flight.seatsAvailable - bookedSeats),
     };
   });
@@ -72,11 +87,12 @@ export function getSeats(flightId) {
   }));
 }
 
-export function getBookings() {
-  return read().bookings || [];
+export function getBookings(userId) {
+  const bookings = read().bookings || [];
+  return userId ? bookings.filter((b) => b.userId === userId) : bookings;
 }
 
-export function createBooking(input) {
+export function createBooking(input, user) {
   const data = read();
   const flight = getFlights().find((f) => f.id === input.flightId);
   if (!flight) throw new Error("Flight not found");
@@ -93,12 +109,8 @@ export function createBooking(input) {
       }))
     : [];
 
-  if (passengerDetails.length !== passengers) {
-    throw new Error("Please provide details for every passenger");
-  }
-  if (passengerDetails.some((p) => !p.name)) {
-    throw new Error("Every passenger needs a name");
-  }
+  if (passengerDetails.length !== passengers) throw new Error("Please provide details for every passenger");
+  if (passengerDetails.some((p) => !p.name)) throw new Error("Every passenger needs a name");
 
   const seats = passengerDetails.map((p) => p.seat);
   const availableSeats = new Set(getSeats(flight.id).filter((s) => !s.taken).map((s) => s.seat));
@@ -107,17 +119,14 @@ export function createBooking(input) {
   }
 
   const contactEmail = String(input.email || "").trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-    throw new Error("Please enter a valid email address");
-  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) throw new Error("Please enter a valid email address");
 
   const paymentMethod = String(input.paymentMethod || "card").trim().toLowerCase();
-  if (!["card", "paypal", "mobile"].includes(paymentMethod)) {
-    throw new Error("Unsupported payment method");
-  }
+  if (!["card", "paypal", "mobile"].includes(paymentMethod)) throw new Error("Unsupported payment method");
 
   const booking = {
     id: "BK-" + Math.random().toString(36).slice(2, 8).toUpperCase(),
+    userId: user?.id || null,
     flightId: flight.id,
     airline: flight.airline,
     route: `${flight.fromCode} - ${flight.toCode}`,
@@ -144,10 +153,11 @@ export function createBooking(input) {
   return booking;
 }
 
-export function cancelBooking(id) {
+export function cancelBooking(id, user) {
   const data = read();
   const booking = (data.bookings || []).find((b) => b.id === id);
   if (!booking) throw new Error("Booking not found");
+  if (user && booking.userId && booking.userId !== user.id) throw new Error("Not allowed to cancel this booking");
   if (booking.status === "Cancelled") throw new Error("Booking is already cancelled");
 
   booking.status = "Cancelled";
@@ -158,12 +168,8 @@ export function cancelBooking(id) {
 
 export function addRating(flightId, value) {
   const score = Number(value);
-  if (!Number.isInteger(score) || score < 1 || score > 5) {
-    throw new Error("Rating must be a whole number between 1 and 5");
-  }
-
-  const known = getFlights().some((f) => f.id === flightId);
-  if (!known) throw new Error("Flight not found");
+  if (!Number.isInteger(score) || score < 1 || score > 5) throw new Error("Rating must be a whole number between 1 and 5");
+  if (!getFlights().some((f) => f.id === flightId)) throw new Error("Flight not found");
 
   const data = read();
   const ratings = data.ratings || {};
@@ -172,4 +178,84 @@ export function addRating(flightId, value) {
   data.ratings = ratings;
   write(data);
   return getFlights().find((f) => f.id === flightId);
+}
+
+export function getReviews(flightId) {
+  const reviews = read().reviews || [];
+  return flightId ? reviews.filter((r) => r.flightId === flightId) : reviews;
+}
+
+export function createReview(flightId, input, user) {
+  const score = Number(input?.rating);
+  const text = String(input?.text || "").trim();
+  if (!Number.isInteger(score) || score < 1 || score > 5) throw new Error("Rating must be between 1 and 5");
+  if (text.length < 3 || text.length > 1000) throw new Error("Review must be between 3 and 1000 characters");
+  if (!getFlights().some((f) => f.id === flightId)) throw new Error("Flight not found");
+
+  const data = read();
+  const reviews = data.reviews || [];
+  const existing = user ? reviews.find((r) => r.flightId === flightId && r.userId === user.id) : null;
+  const review = {
+    id: existing?.id || "RV-" + Math.random().toString(36).slice(2, 8).toUpperCase(),
+    flightId,
+    userId: user?.id || null,
+    author: user?.name || String(input?.author || "Anonymous").trim() || "Anonymous",
+    rating: score,
+    text,
+    createdAt: existing?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (existing) data.reviews = reviews.map((r) => (r.id === existing.id ? review : r));
+  else data.reviews = [review, ...reviews];
+  write(data);
+  return review;
+}
+
+export function signup(input) {
+  const data = read();
+  const name = String(input?.name || "").trim();
+  const email = String(input?.email || "").trim().toLowerCase();
+  const password = String(input?.password || "");
+
+  if (name.length < 2) throw new Error("Please enter your name");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Please enter a valid email");
+  if (password.length < 6) throw new Error("Password must be at least 6 characters");
+  if ((data.users || []).some((u) => u.email === email)) throw new Error("An account with this email already exists");
+
+  const user = { id: "US-" + Math.random().toString(36).slice(2, 9).toUpperCase(), name, email, passwordHash: hashPassword(password) };
+  data.users = [...(data.users || []), user];
+  const token = makeToken();
+  data.sessions = { ...(data.sessions || {}), [token]: user.id };
+  write(data);
+  return { token, user: publicUser(user) };
+}
+
+export function login(input) {
+  const data = read();
+  const email = String(input?.email || "").trim().toLowerCase();
+  const password = String(input?.password || "");
+  const user = (data.users || []).find((u) => u.email === email);
+  if (!user || !verifyPassword(password, user.passwordHash)) throw new Error("Invalid email or password");
+
+  const token = makeToken();
+  data.sessions = { ...(data.sessions || {}), [token]: user.id };
+  write(data);
+  return { token, user: publicUser(user) };
+}
+
+export function userFromToken(token) {
+  if (!token) return null;
+  const data = read();
+  const userId = data.sessions?.[token];
+  if (!userId) return null;
+  return publicUser((data.users || []).find((u) => u.id === userId));
+}
+
+export function logout(token) {
+  if (!token) return;
+  const data = read();
+  if (!data.sessions) return;
+  delete data.sessions[token];
+  write(data);
 }

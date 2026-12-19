@@ -141,16 +141,18 @@ export default function App() {
   function toggleSeat(seat, index) {
     const taken = availableSeats.find((s) => s.seat === seat)?.taken;
     if (taken) return;
-    const chosen = bookingForm.passengerDetails.map((p) => p.seat);
-    if (chosen.includes(seat) && chosen[index] !== seat) return;
 
-    const nextSeat = chosen[index] === seat ? "" : seat;
-    const next = [...chosen];
-    next[index] = nextSeat;
-    setBookingForm((prev) => ({
-      ...prev,
-      passengerDetails: prev.passengerDetails.map((p, i) => ({ ...p, seat: next[i] || "" })),
-    }));
+    setBookingForm((prev) => {
+      const details = prev.passengerDetails.map((p) => ({ ...p }));
+      const current = details[index].seat;
+      const clearing = current === seat;
+
+      details.forEach((p, i) => {
+        if (i !== index && p.seat === seat) p.seat = "";
+      });
+      details[index].seat = clearing ? "" : seat;
+      return { ...prev, passengerDetails: details };
+    });
   }
 
   function goToSeats() {
@@ -585,7 +587,12 @@ export default function App() {
                             key={seat}
                             className={`seat ${taken ? "taken" : ""} ${selectedIndex >= 0 ? "selected" : ""}`}
                             disabled={taken}
-                            onClick={() => toggleSeat(seat, Math.max(0, selectedIndex))}
+                            onClick={() => {
+                              const target = selectedIndex >= 0
+                                ? selectedIndex
+                                : Math.max(0, bookingForm.passengerDetails.findIndex((p) => !p.seat));
+                              toggleSeat(seat, target);
+                            }}
                             title={`Seat ${seat}${taken ? " (taken)" : ""}`}
                           >
                             {selectedIndex >= 0 ? `P${selectedIndex + 1}` : taken ? "×" : seat}

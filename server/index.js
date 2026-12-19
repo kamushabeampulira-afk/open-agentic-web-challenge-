@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   getFlights,
+  getSeats,
   getBookings,
   createBooking,
   cancelBooking,
@@ -21,6 +22,14 @@ app.get("/api/health", (_req, res) => {
 
 app.get("/api/flights", (_req, res) => {
   res.json(getFlights());
+});
+
+app.get("/api/flights/:id/seats", (req, res) => {
+  try {
+    res.json(getSeats(req.params.id));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 app.get("/api/bookings", (_req, res) => {

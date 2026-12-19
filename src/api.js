@@ -11,6 +11,7 @@ async function request(path, options = {}) {
 export const api = {
   health: () => request("/api/health"),
   getFlights: () => request("/api/flights"),
+  getSeats: (flightId) => request(`/api/flights/${encodeURIComponent(flightId)}/seats`),
   getBookings: () => request("/api/bookings"),
   createBooking: (payload) =>
     request("/api/bookings", { method: "POST", body: JSON.stringify(payload) }),

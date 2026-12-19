@@ -19,7 +19,12 @@ function formatPrice(n) {
   return `$${n.toLocaleString()}`;
 }
 
-const emptyBooking = { name: "", email: "", passengers: 1 };
+const emptyBooking = {
+  email: "",
+  passengers: 1,
+  passengerDetails: [{ name: "", seat: "" }],
+  paymentMethod: "card",
+};
 
 export default function App() {
   const [flights, setFlights] = useState([]);
@@ -29,6 +34,9 @@ export default function App() {
   const [sortBy, setSortBy] = useState("recommended");
   const [selected, setSelected] = useState(null);
   const [bookingForm, setBookingForm] = useState(emptyBooking);
+  const [bookingStep, setBookingStep] = useState(1); // 1 details, 2 seats, 3 payment, 4 receipt
+  const [availableSeats, setAvailableSeats] = useState([]);
+  const [confirmedBooking, setConfirmedBooking] = useState(null);
   const [notice, setNotice] = useState(null);
   const [ratingPick, setRatingPick] = useState({}); // flightId -> pending rating
   const [loading, setLoading] = useState(true);
@@ -93,44 +101,97 @@ export default function App() {
     return list;
   }, [flights, query, sortBy]);
 
-  function openBooking(flight) {
+  async function openBooking(flight) {
     setSelected(flight);
     setBookingForm(emptyBooking);
+    setBookingStep(1);
+    setConfirmedBooking(null);
+    setAvailableSeats([]);
+    try {
+      setAvailableSeats(await api.getSeats(flight.id));
+    } catch (err) {
+      setNotice({ type: "error", text: err.message || "Could not load seats" });
+    }
   }
 
   function closeBooking() {
     setSelected(null);
     setBookingForm(emptyBooking);
+    setBookingStep(1);
+    setConfirmedBooking(null);
+    setAvailableSeats([]);
+  }
+
+  function changePassengerCount(next) {
+    const passengers = Math.max(1, Math.min(Number(next) || 1, selected?.seatsAvailable || 1));
+    setBookingForm((prev) => ({
+      ...prev,
+      passengers,
+      passengerDetails: Array.from({ length: passengers }, (_, i) => prev.passengerDetails[i] || { name: "", seat: "" }),
+    }));
+  }
+
+  function updatePassenger(index, patch) {
+    setBookingForm((prev) => ({
+      ...prev,
+      passengerDetails: prev.passengerDetails.map((p, i) => (i === index ? { ...p, ...patch } : p)),
+    }));
+  }
+
+  function toggleSeat(seat, index) {
+    const taken = availableSeats.find((s) => s.seat === seat)?.taken;
+    if (taken) return;
+    const chosen = bookingForm.passengerDetails.map((p) => p.seat);
+    if (chosen.includes(seat) && chosen[index] !== seat) return;
+
+    const nextSeat = chosen[index] === seat ? "" : seat;
+    const next = [...chosen];
+    next[index] = nextSeat;
+    setBookingForm((prev) => ({
+      ...prev,
+      passengerDetails: prev.passengerDetails.map((p, i) => ({ ...p, seat: next[i] || "" })),
+    }));
+  }
+
+  function goToSeats() {
+    if (!bookingForm.passengerDetails.every((p) => p.name.trim())) {
+      setNotice({ type: "error", text: "Please enter a name for every passenger." });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(bookingForm.email.trim())) {
+      setNotice({ type: "error", text: "Please enter a valid contact email address." });
+      return;
+    }
+    setBookingStep(2);
+  }
+
+  function goToPayment() {
+    if (bookingForm.passengerDetails.some((p) => !p.seat)) {
+      setNotice({ type: "error", text: "Please choose a seat for every passenger." });
+      return;
+    }
+    setBookingStep(3);
   }
 
   async function submitBooking(e) {
     e.preventDefault();
     if (!selected || busy) return;
-    const passengers = Number(bookingForm.passengers);
-    if (!bookingForm.name.trim() || !bookingForm.email.trim()) {
-      setNotice({ type: "error", text: "Please fill in your name and email." });
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(bookingForm.email)) {
-      setNotice({ type: "error", text: "Please enter a valid email address." });
-      return;
-    }
-    if (passengers < 1 || passengers > selected.seatsAvailable) {
-      setNotice({ type: "error", text: `You can book between 1 and ${selected.seatsAvailable} seat(s).` });
-      return;
-    }
 
     setBusy(true);
     try {
       const booking = await api.createBooking({
         flightId: selected.id,
-        passengers,
-        customerName: bookingForm.name.trim(),
+        passengers: Number(bookingForm.passengers),
         email: bookingForm.email.trim(),
+        paymentMethod: bookingForm.paymentMethod,
+        passengerDetails: bookingForm.passengerDetails.map((p) => ({
+          name: p.name.trim(),
+          seat: p.seat,
+        })),
       });
+      setConfirmedBooking(booking);
+      setBookingStep(4);
       setNotice({ type: "success", text: `Booking confirmed! Reference: ${booking.id}` });
-      closeBooking();
-      setView("bookings");
       await loadData();
     } catch (err) {
       setNotice({ type: "error", text: err.message || "Could not create booking" });
@@ -392,7 +453,7 @@ export default function App() {
                     <div className="booking-top">
                       <div>
                         <div className="booking-ref">{b.id}</div>
-                        <div className="booking-route">{b.from} ({b.route.split(" → ")[0]}) → {b.to} ({b.route.split(" → ")[1]})</div>
+                        <div className="booking-route">{b.from} ({b.fromCode || b.route.split(" - ")[0]}) → {b.to} ({b.toCode || b.route.split(" - ")[1]})</div>
                         <div className="flight-meta">{b.airline} · {b.date} · {b.departure} - {b.arrival}</div>
                       </div>
                       <span className={`status ${b.status.toLowerCase()}`}>{b.status}</span>
@@ -400,8 +461,9 @@ export default function App() {
                     <div className="booking-details">
                       <div><span className="label">Passenger</span><strong>{b.customerName}</strong></div>
                       <div><span className="label">Email</span><strong>{b.email}</strong></div>
-                      <div><span className="label">Seats</span><strong>{b.passengers}</strong></div>
+                      <div><span className="label">Seats</span><strong>{b.seats?.join(", ") || `${b.passengers} seat(s)`}</strong></div>
                       <div><span className="label">Total</span><strong>{formatPrice(b.total)}</strong></div>
+                      <div><span className="label">Payment</span><strong>{b.payment?.status || "Paid (demo)"}</strong></div>
                     </div>
                     {b.status === "Confirmed" && (
                       <div className="booking-actions">
@@ -418,10 +480,10 @@ export default function App() {
 
       {selected && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Book flight">
-          <div className="modal">
+          <div className="modal modal-wide">
             <div className="modal-head">
               <div>
-                <p className="eyebrow">Complete your booking</p>
+                <p className="eyebrow">{bookingStep === 4 ? "Booking confirmed" : "Complete your booking"}</p>
                 <h2>{selected.from} to {selected.to}</h2>
                 <p className="muted">
                   {selected.airline} · {selected.date} · {selected.departure} - {selected.arrival} · {formatPrice(selected.price)}/person
@@ -430,51 +492,186 @@ export default function App() {
               <button className="icon-btn" onClick={closeBooking} aria-label="Close">×</button>
             </div>
 
-            <form className="booking-form" onSubmit={submitBooking}>
-              <label className="field">
-                <span>Full name</span>
-                <input
-                  type="text"
-                  placeholder="Your name"
-                  value={bookingForm.name}
-                  onChange={(e) => setBookingForm({ ...bookingForm, name: e.target.value })}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Email address</span>
-                <input
-                  type="email"
-                  placeholder="you@example.com"
-                  value={bookingForm.email}
-                  onChange={(e) => setBookingForm({ ...bookingForm, email: e.target.value })}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Passengers</span>
-                <input
-                  type="number"
-                  min="1"
-                  max={selected.seatsAvailable}
-                  value={bookingForm.passengers}
-                  onChange={(e) => setBookingForm({ ...bookingForm, passengers: e.target.value })}
-                  required
-                />
-              </label>
-
-              <div className="total-row">
-                <span>Total</span>
-                <strong>{formatPrice(selected.price * Math.max(1, Number(bookingForm.passengers) || 1))}</strong>
+            {bookingStep < 4 && (
+              <div className="stepper" aria-label="Booking progress">
+                {["Passengers", "Seats", "Payment"].map((label, i) => {
+                  const step = i + 1;
+                  return (
+                    <div key={label} className={`step ${step === bookingStep ? "current" : step < bookingStep ? "done" : ""}`}>
+                      <span className="step-num">{step < bookingStep ? "✓" : step}</span>
+                      <span>{label}</span>
+                    </div>
+                  );
+                })}
               </div>
+            )}
 
-              <div className="modal-actions">
-                <button type="button" className="btn secondary" onClick={closeBooking}>Cancel</button>
-                <button type="submit" className="btn primary" disabled={busy}>
-                  {busy ? "Confirming…" : "Confirm booking"}
-                </button>
+            {bookingStep === 1 && (
+              <div className="booking-form">
+                <label className="field">
+                  <span>Contact email</span>
+                  <input
+                    type="email"
+                    placeholder="you@example.com"
+                    value={bookingForm.email}
+                    onChange={(e) => setBookingForm({ ...bookingForm, email: e.target.value })}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Number of passengers</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max={selected.seatsAvailable}
+                    value={bookingForm.passengers}
+                    onChange={(e) => changePassengerCount(e.target.value)}
+                    required
+                  />
+                </label>
+                <div className="passenger-list">
+                  {bookingForm.passengerDetails.map((p, i) => (
+                    <label className="field" key={i}>
+                      <span>Passenger {i + 1} full name</span>
+                      <input
+                        type="text"
+                        placeholder={`Passenger ${i + 1}`}
+                        value={p.name}
+                        onChange={(e) => updatePassenger(i, { name: e.target.value })}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="total-row">
+                  <span>Estimated total</span>
+                  <strong>{formatPrice(selected.price * Number(bookingForm.passengers || 1))}</strong>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" className="btn secondary" onClick={closeBooking}>Cancel</button>
+                  <button type="button" className="btn primary" onClick={goToSeats}>Choose seats</button>
+                </div>
               </div>
-            </form>
+            )}
+
+            {bookingStep === 2 && (
+              <div className="booking-form">
+                <div className="seat-head">
+                  <div>
+                    <h3>Choose your seats</h3>
+                    <p className="muted">Select one seat for each passenger.</p>
+                  </div>
+                  <div className="seat-legend">
+                    <span><i className="seat-dot available" /> Available</span>
+                    <span><i className="seat-dot selected" /> Selected</span>
+                    <span><i className="seat-dot taken" /> Taken</span>
+                  </div>
+                </div>
+                <div className="seat-map">
+                  <div className="seat-row seat-labels">
+                    <span />
+                    {["A", "B", "C", "D"].map((l) => <span key={l}>{l}</span>)}
+                  </div>
+                  {Array.from({ length: 8 }, (_, rowIndex) => rowIndex + 1).map((row) => (
+                    <div className="seat-row" key={row}>
+                      <span className="seat-row-num">{row}</span>
+                      {["A", "B", "C", "D"].map((letter) => {
+                        const seat = `${row}${letter}`;
+                        const seatState = availableSeats.find((s) => s.seat === seat);
+                        const taken = seatState?.taken || false;
+                        const selectedIndex = bookingForm.passengerDetails.findIndex((p) => p.seat === seat);
+                        return (
+                          <button
+                            type="button"
+                            key={seat}
+                            className={`seat ${taken ? "taken" : ""} ${selectedIndex >= 0 ? "selected" : ""}`}
+                            disabled={taken}
+                            onClick={() => toggleSeat(seat, Math.max(0, selectedIndex))}
+                            title={`Seat ${seat}${taken ? " (taken)" : ""}`}
+                          >
+                            {selectedIndex >= 0 ? `P${selectedIndex + 1}` : taken ? "×" : seat}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+                <div className="passenger-seats">
+                  {bookingForm.passengerDetails.map((p, i) => (
+                    <div key={i}>
+                      <span className="label">{p.name || `Passenger ${i + 1}`}</span>
+                      <strong>{p.seat || "No seat selected"}</strong>
+                    </div>
+                  ))}
+                </div>
+                <div className="modal-actions">
+                  <button type="button" className="btn secondary" onClick={() => setBookingStep(1)}>Back</button>
+                  <button type="button" className="btn primary" onClick={goToPayment}>Continue to payment</button>
+                </div>
+              </div>
+            )}
+
+            {bookingStep === 3 && (
+              <form className="booking-form" onSubmit={submitBooking}>
+                <div className="review-box">
+                  <div><span className="label">Passengers</span><strong>{bookingForm.passengers}</strong></div>
+                  <div><span className="label">Seats</span><strong>{bookingForm.passengerDetails.map((p) => p.seat).join(", ")}</strong></div>
+                  <div><span className="label">Contact</span><strong>{bookingForm.email}</strong></div>
+                  <div><span className="label">Flight</span><strong>{selected.fromCode} - {selected.toCode}</strong></div>
+                </div>
+                <fieldset className="payment-options">
+                  <legend>Payment method (demo)</legend>
+                  {[
+                    { value: "card", label: "Credit / debit card", icon: "💳" },
+                    { value: "paypal", label: "PayPal", icon: "🅿️" },
+                    { value: "mobile", label: "Mobile money", icon: "📱" },
+                  ].map((option) => (
+                    <label key={option.value} className={bookingForm.paymentMethod === option.value ? "payment-option selected" : "payment-option"}>
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        value={option.value}
+                        checked={bookingForm.paymentMethod === option.value}
+                        onChange={(e) => setBookingForm({ ...bookingForm, paymentMethod: e.target.value })}
+                      />
+                      <span className="payment-icon" aria-hidden="true">{option.icon}</span>
+                      <span>{option.label}</span>
+                    </label>
+                  ))}
+                </fieldset>
+                <div className="total-row">
+                  <span>Total due</span>
+                  <strong>{formatPrice(selected.price * Number(bookingForm.passengers || 1))}</strong>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" className="btn secondary" onClick={() => setBookingStep(2)}>Back</button>
+                  <button type="submit" className="btn primary" disabled={busy}>
+                    {busy ? "Confirming…" : `Pay ${formatPrice(selected.price * Number(bookingForm.passengers || 1))}`}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {bookingStep === 4 && confirmedBooking && (
+              <div className="confirmation">
+                <div className="confirmation-icon" aria-hidden="true">✓</div>
+                <h3>You're booked!</h3>
+                <p className="muted">Your seat(s) are reserved and a confirmation has been sent to {confirmedBooking.email}.</p>
+                <div className="receipt">
+                  <div><span className="label">Booking reference</span><strong>{confirmedBooking.id}</strong></div>
+                  <div><span className="label">Flight</span><strong>{confirmedBooking.airline} · {confirmedBooking.route}</strong></div>
+                  <div><span className="label">Date</span><strong>{confirmedBooking.date}</strong></div>
+                  <div><span className="label">Seats</span><strong>{confirmedBooking.seats.join(", ")}</strong></div>
+                  <div><span className="label">Passengers</span><strong>{confirmedBooking.passengerDetails.map((p) => p.name).join(", ")}</strong></div>
+                  <div><span className="label">Paid</span><strong>{formatPrice(confirmedBooking.total)} · {confirmedBooking.payment.method}</strong></div>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" className="btn secondary" onClick={closeBooking}>Close</button>
+                  <button type="button" className="btn primary" onClick={() => { closeBooking(); setView("bookings"); }}>
+                    View my bookings
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

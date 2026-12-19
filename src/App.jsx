@@ -1,22 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import "./App.css";
-import { initialFlights } from "./data/flights";
-
-const STORAGE_KEY = "skybook_state_v1";
-
-function loadState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-function saveState(state) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-}
+import { api } from "./api";
 
 function Stars({ value }) {
   const full = Math.floor(value);
@@ -38,9 +22,8 @@ function formatPrice(n) {
 const emptyBooking = { name: "", email: "", passengers: 1 };
 
 export default function App() {
-  const saved = loadState();
-  const [flights, setFlights] = useState(saved?.flights || initialFlights);
-  const [bookings, setBookings] = useState(saved?.bookings || []);
+  const [flights, setFlights] = useState([]);
+  const [bookings, setBookings] = useState([]);
   const [view, setView] = useState("flights"); // flights | bookings
   const [query, setQuery] = useState({ from: "", to: "", date: "" });
   const [sortBy, setSortBy] = useState("recommended");
@@ -48,10 +31,29 @@ export default function App() {
   const [bookingForm, setBookingForm] = useState(emptyBooking);
   const [notice, setNotice] = useState(null);
   const [ratingPick, setRatingPick] = useState({}); // flightId -> pending rating
+  const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  async function loadData() {
+    try {
+      const [flightData, bookingData] = await Promise.all([
+        api.getFlights(),
+        api.getBookings(),
+      ]);
+      setFlights(flightData);
+      setBookings(bookingData);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err.message || "Could not connect to the API");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    saveState({ flights, bookings });
-  }, [flights, bookings]);
+    loadData();
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -101,9 +103,9 @@ export default function App() {
     setBookingForm(emptyBooking);
   }
 
-  function submitBooking(e) {
+  async function submitBooking(e) {
     e.preventDefault();
-    if (!selected) return;
+    if (!selected || busy) return;
     const passengers = Number(bookingForm.passengers);
     if (!bookingForm.name.trim() || !bookingForm.email.trim()) {
       setNotice({ type: "error", text: "Please fill in your name and email." });
@@ -118,67 +120,55 @@ export default function App() {
       return;
     }
 
-    const booking = {
-      id: "BK-" + Math.random().toString(36).slice(2, 8).toUpperCase(),
-      flightId: selected.id,
-      airline: selected.airline,
-      route: `${selected.fromCode} → ${selected.toCode}`,
-      from: selected.from,
-      to: selected.to,
-      date: selected.date,
-      departure: selected.departure,
-      arrival: selected.arrival,
-      passengers,
-      total: selected.price * passengers,
-      customerName: bookingForm.name.trim(),
-      email: bookingForm.email.trim(),
-      status: "Confirmed",
-      bookedAt: new Date().toISOString(),
-    };
-
-    setBookings((prev) => [booking, ...prev]);
-    setFlights((prev) =>
-      prev.map((f) =>
-        f.id === selected.id ? { ...f, seatsAvailable: f.seatsAvailable - passengers } : f
-      )
-    );
-    setNotice({ type: "success", text: `Booking confirmed! Reference: ${booking.id}` });
-    closeBooking();
-    setView("bookings");
+    setBusy(true);
+    try {
+      const booking = await api.createBooking({
+        flightId: selected.id,
+        passengers,
+        customerName: bookingForm.name.trim(),
+        email: bookingForm.email.trim(),
+      });
+      setNotice({ type: "success", text: `Booking confirmed! Reference: ${booking.id}` });
+      closeBooking();
+      setView("bookings");
+      await loadData();
+    } catch (err) {
+      setNotice({ type: "error", text: err.message || "Could not create booking" });
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function submitRating(flightId) {
+  async function submitRating(flightId) {
     const value = Number(ratingPick[flightId]);
     if (!value || value < 1 || value > 5) {
       setNotice({ type: "error", text: "Pick a rating from 1 to 5." });
       return;
     }
-    setFlights((prev) =>
-      prev.map((f) => {
-        if (f.id !== flightId) return f;
-        const newCount = f.ratingCount + 1;
-        const newRating = (f.rating * f.ratingCount + value) / newCount;
-        return { ...f, rating: Math.round(newRating * 10) / 10, ratingCount: newCount };
-      })
-    );
-    setRatingPick((p) => ({ ...p, [flightId]: "" }));
-    setNotice({ type: "success", text: "Thanks for rating this flight!" });
+    setBusy(true);
+    try {
+      await api.rateFlight(flightId, value);
+      setRatingPick((p) => ({ ...p, [flightId]: "" }));
+      setNotice({ type: "success", text: "Thanks for rating this flight!" });
+      await loadData();
+    } catch (err) {
+      setNotice({ type: "error", text: err.message || "Could not save rating" });
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function cancelBooking(bookingId) {
-    const booking = bookings.find((b) => b.id === bookingId);
-    if (!booking) return;
-    setBookings((prev) =>
-      prev.map((b) => (b.id === bookingId ? { ...b, status: "Cancelled" } : b))
-    );
-    setFlights((prev) =>
-      prev.map((f) =>
-        f.id === booking.flightId
-          ? { ...f, seatsAvailable: f.seatsAvailable + booking.passengers }
-          : f
-      )
-    );
-    setNotice({ type: "success", text: `Booking ${bookingId} cancelled.` });
+  async function cancelBooking(bookingId) {
+    setBusy(true);
+    try {
+      await api.cancelBooking(bookingId);
+      setNotice({ type: "success", text: `Booking ${bookingId} cancelled.` });
+      await loadData();
+    } catch (err) {
+      setNotice({ type: "error", text: err.message || "Could not cancel booking" });
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -211,6 +201,18 @@ export default function App() {
       {notice && (
         <div className={`notice notice-${notice.type}`} role="status">
           {notice.text}
+        </div>
+      )}
+
+      {apiError && (
+        <div className="notice notice-error" role="alert">
+          API connection error: {apiError}. Run <code>npm run dev</code> so the backend starts on port 4000.
+        </div>
+      )}
+
+      {loading && (
+        <div className="notice notice-loading" role="status">
+          Loading flights from the API…
         </div>
       )}
 
@@ -468,7 +470,9 @@ export default function App() {
 
               <div className="modal-actions">
                 <button type="button" className="btn secondary" onClick={closeBooking}>Cancel</button>
-                <button type="submit" className="btn primary">Confirm booking</button>
+                <button type="submit" className="btn primary" disabled={busy}>
+                  {busy ? "Confirming…" : "Confirm booking"}
+                </button>
               </div>
             </form>
           </div>

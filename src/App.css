@@ -1470,3 +1470,183 @@
     margin-left: 0;
   }
 }
+
+/* Combined round-trip booking */
+.flight-card.selected-flight {
+  border-color: var(--primary);
+  box-shadow: 0 8px 26px rgba(11, 108, 255, 0.16);
+}
+.btn.selected-btn {
+  background: #e9f7f1;
+  border-color: #b7e2cd;
+  color: #167a50;
+}
+
+.selection-panel {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 12px;
+  align-items: stretch;
+  padding: 16px;
+  margin-bottom: 22px;
+  border: 1px solid #d6e5fa;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #f4f9ff, #faf8ff);
+}
+.selection-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: center;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px dashed #c9d8ea;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.7);
+}
+.selection-slot.filled {
+  border-style: solid;
+  border-color: #a9cdfa;
+  background: #fff;
+}
+.selection-slot .label,
+.selection-checkout .label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.selection-slot strong,
+.selection-checkout strong {
+  font-size: 0.9rem;
+  color: var(--text);
+  word-break: break-word;
+}
+.selection-checkout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: center;
+  min-width: 200px;
+}
+.selection-checkout .btn {
+  margin-top: 6px;
+}
+
+.seat-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.seat-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+}
+.seat-tab:hover {
+  border-color: #b8d4f5;
+  background: #f7faff;
+}
+.seat-tab.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: 0 2px 8px rgba(11, 108, 255, 0.12);
+}
+.seat-tab .label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.seat-tab strong {
+  font-size: 1rem;
+  color: var(--text);
+}
+.seat-tab small {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.trip-badge {
+  background: #f2f0ff;
+  color: #5b46a8;
+  border: 1px solid #ded8fb;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.trip-leg {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  margin-top: 12px;
+  background: #fbfdff;
+}
+.trip-leg-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.leg-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--primary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 4px;
+}
+.booking-route.small-route {
+  font-size: 1rem;
+}
+.booking-details.compact-details {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 12px 0;
+}
+
+.trip-receipt {
+  grid-template-columns: 1fr;
+}
+.receipt-leg {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid #dbe8fa;
+  border-radius: 10px;
+  background: #fff;
+}
+
+@media (max-width: 800px) {
+  .selection-panel {
+    grid-template-columns: 1fr 1fr;
+  }
+  .selection-checkout {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .selection-panel,
+  .seat-tabs,
+  .receipt-leg {
+    grid-template-columns: 1fr;
+  }
+  .booking-details.compact-details {
+    grid-template-columns: 1fr;
+  }
+}

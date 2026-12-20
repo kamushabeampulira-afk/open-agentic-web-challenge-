@@ -13,6 +13,7 @@ SkyBook helps people:
 
 - Flight search and filters (from / to / date)
 - Functional round-trip search: outbound and matching return flights are shown as separate legs
+- Combined round-trip booking: select both legs, choose seats for each, and pay once
 - Extra filters: airline, max price, departure time, minimum rating, stops
 - Sort by recommended, price, top rated, or seats
 - **Agentic Smart Flight Finder**: describe preferences in plain English (budget, rating, route, airline, time of day) and get ranked recommendations with reasons
@@ -21,10 +22,11 @@ SkyBook helps people:
 - Lightweight accounts: sign up / log in, token sessions, per-user bookings
 - Richer 3-step booking flow:
   - Passenger details and contact email
-  - Seat selection map with taken/available seats
+  - Seat selection map with taken/available seats (both legs for round trips)
   - Mock payment method (card / PayPal / mobile money)
+- One payment and one confirmation for a round trip, with a shared trip reference
 - Confirmation receipt with booking reference and assigned seats
-- "My Bookings" page with cancellation support
+- "My Bookings" page groups round-trip legs and supports per-leg cancellation
 - Responsive UI
 
 ## Tech stack
@@ -75,6 +77,7 @@ Then open `http://localhost:4000`.
 | GET | `/api/auth/me` | Get the current user from `Authorization: Bearer <token>` |
 | GET | `/api/bookings` | List bookings (current user's bookings when logged in, guest bookings otherwise) |
 | POST | `/api/bookings` | Create booking (`flightId`, `passengers`, `email`, `paymentMethod`, `passengerDetails`) |
+| POST | `/api/bookings/round-trip` | Create round trip (`outboundFlightId`, `returnFlightId`, `passengers`, `email`, `paymentMethod`, `outboundPassengerDetails`, `returnPassengerDetails`) → `{ tripId, outbound, return, total }` |
 | POST | `/api/bookings/:id/cancel` | Cancel a booking |
 | POST | `/api/flights/:id/ratings` | Add rating (`rating`: 1–5) |
 | POST | `/api/recommendations` | Agentic recommendations (`text` prompt or structured `preferences`) |
@@ -102,7 +105,6 @@ server/
 ## Next steps / ideas
 
 - Add multi-city search
-- Add combined round-trip booking (currently both legs are booked separately)
 - Add real payment provider integration
 - Deploy to a host that supports the Node server (Render/Railway/Fly.io)
 

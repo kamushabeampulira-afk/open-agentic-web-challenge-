@@ -63,6 +63,31 @@ function sortFlights(list, sortBy) {
   return sorted.sort((a, b) => b.rating * 20 - b.price / 50 - (a.rating * 20 - a.price / 50));
 }
 
+function groupBookings(list) {
+  const groups = [];
+  for (const booking of list) {
+    if (!booking.tripId) {
+      groups.push({ key: booking.id, booking });
+      continue;
+    }
+    let group = groups.find((g) => g.tripId === booking.tripId);
+    if (!group) {
+      group = { key: booking.tripId, tripId: booking.tripId, legs: [], total: 0 };
+      groups.push(group);
+    }
+    group.legs.push(booking);
+    group.total += Number(booking.total || 0);
+  }
+  groups.forEach((group) => {
+    if (group.legs) {
+      group.legs.sort((a, b) =>
+        (a.leg === "outbound" ? 0 : 1) - (b.leg === "outbound" ? 0 : 1)
+      );
+    }
+  });
+  return groups;
+}
+
 const emptyBooking = {
   email: "",
   passengers: 1,
@@ -70,10 +95,16 @@ const emptyBooking = {
   paymentMethod: "card",
 };
 
+function emptyPassengerDetails(count = 1, name = "") {
+  return Array.from({ length: count }, () => ({ name, seat: "" }));
+}
+
 function FlightCard({
   flight: f,
   user,
   busy,
+  selected = false,
+  actionLabel = "Book flight",
   reviewOpen,
   reviews,
   reviewForm,
@@ -84,7 +115,7 @@ function FlightCard({
 }) {
   return (
     <Fragment>
-      <article className="flight-card">
+      <article className={`flight-card${selected ? " selected-flight" : ""}`}>
         <div className="flight-left">
           <div className="airline-logo" aria-hidden="true">{f.logo}</div>
           <div>
@@ -129,11 +160,11 @@ function FlightCard({
               : `${f.seatsAvailable} seat${f.seatsAvailable === 1 ? "" : "s"} left`}
           </div>
           <button
-            className="btn primary"
+            className={`btn ${selected ? "secondary selected-btn" : "primary"}`}
             disabled={f.seatsAvailable === 0}
             onClick={onBook}
           >
-            {f.seatsAvailable === 0 ? "Unavailable" : "Book flight"}
+            {f.seatsAvailable === 0 ? "Unavailable" : actionLabel}
           </button>
 
           <button className="reviews-trigger" onClick={onToggleReviews}>
@@ -218,10 +249,16 @@ export default function App() {
   const [filters, setFilters] = useState({ airline: "", maxPrice: "", time: "any", minRating: "", stops: "any" });
   const [sortBy, setSortBy] = useState("recommended");
   const [selected, setSelected] = useState(null);
+  const [selectedReturn, setSelectedReturn] = useState(null);
+  const [roundTrip, setRoundTrip] = useState(false);
   const [bookingForm, setBookingForm] = useState(emptyBooking);
+  const [returnDetails, setReturnDetails] = useState(emptyPassengerDetails());
   const [bookingStep, setBookingStep] = useState(1); // 1 details, 2 seats, 3 payment, 4 receipt
+  const [seatLeg, setSeatLeg] = useState("outbound"); // outbound | return
   const [availableSeats, setAvailableSeats] = useState([]);
+  const [seatsByLeg, setSeatsByLeg] = useState({ outbound: [], return: [] });
   const [confirmedBooking, setConfirmedBooking] = useState(null);
+  const [confirmedTrip, setConfirmedTrip] = useState(null);
   const [notice, setNotice] = useState(null);
   const [user, setUser] = useState(null);
   const [showAuth, setShowAuth] = useState(false);
@@ -296,10 +333,20 @@ export default function App() {
     return sortFlights(flights.filter((f) => matchesFlight(f, query, filters, true)), sortBy);
   }, [flights, query, filters, sortBy, tripType]);
 
+  const groupedBookings = useMemo(() => groupBookings(bookings), [bookings]);
+
+  function updateQuery(patch) {
+    setQuery((prev) => ({ ...prev, ...patch }));
+    setSelected(null);
+    setSelectedReturn(null);
+  }
+
   function clearAll() {
     setQuery({ from: "", to: "", date: "", returnDate: "" });
     setFilters({ airline: "", maxPrice: "", time: "any", minRating: "", stops: "any" });
     setSortBy("recommended");
+    setSelected(null);
+    setSelectedReturn(null);
   }
 
   function renderFlightList(list, leg) {
@@ -313,57 +360,153 @@ export default function App() {
     }
     return (
       <div className="flight-list">
-        {list.map((f) => (
-          <FlightCard
-            key={f.id}
-            flight={f}
-            user={user}
-            busy={busy}
-            reviewOpen={reviewOpen}
-            reviews={reviews}
-            reviewForm={reviewForm}
-            onBook={() => openBooking(f)}
-            onToggleReviews={() => toggleReviews(f.id)}
-            onSubmitReview={(e) => submitReview(e, f.id)}
-            onReviewChange={(patch) => setReviewForm((prev) => ({ ...prev, ...patch }))}
-          />
-        ))}
+        {list.map((f) => {
+          const isRoundTripSearch = tripType === "round-trip";
+          const isSelected = isRoundTripSearch &&
+            ((leg === "outbound" && selected?.id === f.id) ||
+              (leg === "return" && selectedReturn?.id === f.id));
+          const actionLabel = !isRoundTripSearch
+            ? "Book flight"
+            : isSelected
+              ? `${leg === "return" ? "Return" : "Outbound"} selected`
+              : leg === "return"
+                ? "Select return"
+                : "Select outbound";
+
+          return (
+            <FlightCard
+              key={f.id}
+              flight={f}
+              user={user}
+              busy={busy}
+              selected={isSelected}
+              actionLabel={actionLabel}
+              reviewOpen={reviewOpen}
+              reviews={reviews}
+              reviewForm={reviewForm}
+              onBook={() => (isRoundTripSearch ? selectRoundTripLeg(leg, f) : openBooking(f))}
+              onToggleReviews={() => toggleReviews(f.id)}
+              onSubmitReview={(e) => submitReview(e, f.id)}
+              onReviewChange={(patch) => setReviewForm((prev) => ({ ...prev, ...patch }))}
+            />
+          );
+        })}
       </div>
     );
   }
 
-  async function openBooking(flight) {
-    setSelected(flight);
+  function selectRoundTripLeg(leg, flight) {
+    if (leg === "return") setSelectedReturn(flight);
+    else setSelected(flight);
+
+    if ((leg === "return" && selected) || (leg === "outbound" && selectedReturn)) {
+      setNotice({ type: "success", text: "Both legs selected — continue to checkout below." });
+    }
+  }
+
+  function resetCheckout() {
     setBookingForm({
       ...emptyBooking,
       email: user?.email || "",
       passengerDetails: [{ name: user?.name || "", seat: "" }],
     });
+    setReturnDetails(emptyPassengerDetails());
     setBookingStep(1);
-    setConfirmedBooking(null);
+    setSeatLeg("outbound");
     setAvailableSeats([]);
+    setSeatsByLeg({ outbound: [], return: [] });
+    setConfirmedBooking(null);
+    setConfirmedTrip(null);
+  }
+
+  async function openBooking(flight) {
+    resetCheckout();
+    setRoundTrip(false);
+    setSelected(flight);
+    setSelectedReturn(null);
     try {
-      setAvailableSeats(await api.getSeats(flight.id));
+      const seats = await api.getSeats(flight.id);
+      setAvailableSeats(seats);
+      setSeatsByLeg({ outbound: seats, return: [] });
+    } catch (err) {
+      setNotice({ type: "error", text: err.message || "Could not load seats" });
+    }
+  }
+
+  async function openRoundTripCheckout() {
+    if (!selected || !selectedReturn) {
+      setNotice({ type: "error", text: "Choose an outbound and a return flight first." });
+      return;
+    }
+    resetCheckout();
+    setRoundTrip(true);
+    setReturnDetails(emptyPassengerDetails(1, user?.name || ""));
+    try {
+      const [outboundSeats, returnSeats] = await Promise.all([
+        api.getSeats(selected.id),
+        api.getSeats(selectedReturn.id),
+      ]);
+      setAvailableSeats(outboundSeats);
+      setSeatsByLeg({ outbound: outboundSeats, return: returnSeats });
     } catch (err) {
       setNotice({ type: "error", text: err.message || "Could not load seats" });
     }
   }
 
   function closeBooking() {
+    resetCheckout();
+    setRoundTrip(false);
     setSelected(null);
-    setBookingForm(emptyBooking);
-    setBookingStep(1);
-    setConfirmedBooking(null);
-    setAvailableSeats([]);
+    setSelectedReturn(null);
+  }
+
+  function maxPassengers() {
+    if (!selected) return 1;
+    if (!roundTrip || !selectedReturn) return selected.seatsAvailable || 1;
+    return Math.min(selected.seatsAvailable || 1, selectedReturn.seatsAvailable || 1);
+  }
+
+  function checkoutTotal() {
+    const perPerson = Number(selected?.price || 0) +
+      (roundTrip ? Number(selectedReturn?.price || 0) : 0);
+    return perPerson * Number(bookingForm.passengers || 1);
+  }
+
+  function currentDetails() {
+    return roundTrip && seatLeg === "return" ? returnDetails : bookingForm.passengerDetails;
+  }
+
+  function currentSeats() {
+    return roundTrip && seatLeg === "return" ? seatsByLeg.return : availableSeats;
+  }
+
+  function setCurrentDetails(next) {
+    if (roundTrip && seatLeg === "return") setReturnDetails(next);
+    else {
+      setBookingForm((prev) => ({
+        ...prev,
+        passengerDetails: typeof next === "function" ? next(prev.passengerDetails) : next,
+      }));
+    }
   }
 
   function changePassengerCount(next) {
-    const passengers = Math.max(1, Math.min(Number(next) || 1, selected?.seatsAvailable || 1));
+    const passengers = Math.max(1, Math.min(Number(next) || 1, maxPassengers()));
+    const names = bookingForm.passengerDetails.map((p) => p.name);
     setBookingForm((prev) => ({
       ...prev,
       passengers,
-      passengerDetails: Array.from({ length: passengers }, (_, i) => prev.passengerDetails[i] || { name: "", seat: "" }),
+      passengerDetails: Array.from({ length: passengers }, (_, i) => ({
+        name: prev.passengerDetails[i]?.name || names[i] || "",
+        seat: prev.passengerDetails[i]?.seat || "",
+      })),
     }));
+    setReturnDetails((prev) =>
+      Array.from({ length: passengers }, (_, i) => ({
+        name: bookingForm.passengerDetails[i]?.name || names[i] || "",
+        seat: prev[i]?.seat || "",
+      }))
+    );
   }
 
   function updatePassenger(index, patch) {
@@ -371,22 +514,27 @@ export default function App() {
       ...prev,
       passengerDetails: prev.passengerDetails.map((p, i) => (i === index ? { ...p, ...patch } : p)),
     }));
+    if (roundTrip && Object.prototype.hasOwnProperty.call(patch, "name")) {
+      setReturnDetails((prev) =>
+        prev.map((p, i) => (i === index ? { ...p, name: patch.name } : p))
+      );
+    }
   }
 
   function toggleSeat(seat, index) {
-    const taken = availableSeats.find((s) => s.seat === seat)?.taken;
+    const seats = roundTrip && seatLeg === "return" ? seatsByLeg.return : availableSeats;
+    const taken = seats.find((s) => s.seat === seat)?.taken;
     if (taken) return;
 
-    setBookingForm((prev) => {
-      const details = prev.passengerDetails.map((p) => ({ ...p }));
-      const current = details[index].seat;
-      const clearing = current === seat;
+    setCurrentDetails((details) => {
+      const next = details.map((p) => ({ ...p }));
+      const clearing = next[index]?.seat === seat;
 
-      details.forEach((p, i) => {
+      next.forEach((p, i) => {
         if (i !== index && p.seat === seat) p.seat = "";
       });
-      details[index].seat = clearing ? "" : seat;
-      return { ...prev, passengerDetails: details };
+      if (next[index]) next[index].seat = clearing ? "" : seat;
+      return next;
     });
   }
 
@@ -399,36 +547,82 @@ export default function App() {
       setNotice({ type: "error", text: "Please enter a valid contact email address." });
       return;
     }
+    if (roundTrip && bookingForm.passengers > maxPassengers()) {
+      setNotice({ type: "error", text: "Not enough seats are available on both flights." });
+      return;
+    }
     setBookingStep(2);
   }
 
   function goToPayment() {
-    if (bookingForm.passengerDetails.some((p) => !p.seat)) {
-      setNotice({ type: "error", text: "Please choose a seat for every passenger." });
+    const missing = [];
+    if (bookingForm.passengerDetails.some((p) => !p.seat)) missing.push("outbound");
+    if (roundTrip && returnDetails.some((p) => !p.seat)) missing.push("return");
+    if (missing.length) {
+      setSeatLeg(missing[0]);
+      setNotice({
+        type: "error",
+        text: `Please choose a seat for every passenger on the ${missing[0]} flight.`,
+      });
       return;
     }
     setBookingStep(3);
   }
 
+  function continueFromSeats() {
+    if (
+      roundTrip &&
+      seatLeg === "outbound" &&
+      bookingForm.passengerDetails.every((p) => p.seat) &&
+      returnDetails.some((p) => !p.seat)
+    ) {
+      setSeatLeg("return");
+      return;
+    }
+    goToPayment();
+  }
+
   async function submitBooking(e) {
     e.preventDefault();
-    if (!selected || busy) return;
+    if (!selected || (roundTrip && !selectedReturn) || busy) return;
 
     setBusy(true);
     try {
-      const booking = await api.createBooking({
-        flightId: selected.id,
-        passengers: Number(bookingForm.passengers),
-        email: bookingForm.email.trim(),
-        paymentMethod: bookingForm.paymentMethod,
-        passengerDetails: bookingForm.passengerDetails.map((p) => ({
-          name: p.name.trim(),
-          seat: p.seat,
-        })),
-      });
-      setConfirmedBooking(booking);
+      const passengers = Number(bookingForm.passengers);
+      const outboundDetails = bookingForm.passengerDetails.map((p) => ({
+        name: p.name.trim(),
+        seat: p.seat,
+      }));
+
+      if (roundTrip) {
+        const trip = await api.createRoundTripBooking({
+          outboundFlightId: selected.id,
+          returnFlightId: selectedReturn.id,
+          passengers,
+          email: bookingForm.email.trim(),
+          paymentMethod: bookingForm.paymentMethod,
+          outboundPassengerDetails: outboundDetails,
+          returnPassengerDetails: returnDetails.map((p, i) => ({
+            name: outboundDetails[i]?.name || p.name.trim(),
+            seat: p.seat,
+          })),
+        });
+        setConfirmedTrip(trip);
+        setConfirmedBooking(null);
+        setNotice({ type: "success", text: `Round trip confirmed! Reference: ${trip.tripId}` });
+      } else {
+        const booking = await api.createBooking({
+          flightId: selected.id,
+          passengers,
+          email: bookingForm.email.trim(),
+          paymentMethod: bookingForm.paymentMethod,
+          passengerDetails: outboundDetails,
+        });
+        setConfirmedBooking(booking);
+        setConfirmedTrip(null);
+        setNotice({ type: "success", text: `Booking confirmed! Reference: ${booking.id}` });
+      }
       setBookingStep(4);
-      setNotice({ type: "success", text: `Booking confirmed! Reference: ${booking.id}` });
       await loadData();
     } catch (err) {
       setNotice({ type: "error", text: err.message || "Could not create booking" });
@@ -609,13 +803,22 @@ export default function App() {
               <div className="trip-toggle">
                 <button
                   className={tripType === "one-way" ? "active" : ""}
-                  onClick={() => { setTripType("one-way"); setQuery((q) => ({ ...q, returnDate: "" })); }}
+                  onClick={() => {
+                    setTripType("one-way");
+                    setQuery((q) => ({ ...q, returnDate: "" }));
+                    setSelected(null);
+                    setSelectedReturn(null);
+                  }}
                 >
                   One-way
                 </button>
                 <button
                   className={tripType === "round-trip" ? "active" : ""}
-                  onClick={() => setTripType("round-trip")}
+                  onClick={() => {
+                    setTripType("round-trip");
+                    setSelected(null);
+                    setSelectedReturn(null);
+                  }}
                 >
                   Round-trip
                 </button>
@@ -628,7 +831,7 @@ export default function App() {
                     list="from-options"
                     placeholder="City or code"
                     value={query.from}
-                    onChange={(e) => setQuery({ ...query, from: e.target.value })}
+                    onChange={(e) => updateQuery({ from: e.target.value })}
                   />
                   <datalist id="from-options">
                     {locations.map((l) => <option key={l} value={l} />)}
@@ -640,7 +843,7 @@ export default function App() {
                     list="to-options"
                     placeholder="City or code"
                     value={query.to}
-                    onChange={(e) => setQuery({ ...query, to: e.target.value })}
+                    onChange={(e) => updateQuery({ to: e.target.value })}
                   />
                   <datalist id="to-options">
                     {locations.map((l) => <option key={l} value={l} />)}
@@ -651,7 +854,7 @@ export default function App() {
                   <input
                     type="date"
                     value={query.date}
-                    onChange={(e) => setQuery({ ...query, date: e.target.value })}
+                    onChange={(e) => updateQuery({ date: e.target.value })}
                   />
                 </label>
                 {tripType === "round-trip" && (
@@ -661,7 +864,7 @@ export default function App() {
                       type="date"
                       value={query.returnDate}
                       min={query.date || undefined}
-                      onChange={(e) => setQuery({ ...query, returnDate: e.target.value })}
+                      onChange={(e) => updateQuery({ returnDate: e.target.value })}
                     />
                   </label>
                 )}
@@ -741,6 +944,43 @@ export default function App() {
                 </label>
               </div>
 
+              {tripType === "round-trip" && (
+                <div className="selection-panel">
+                  <div className={`selection-slot${selected ? " filled" : ""}`}>
+                    <span className="label">Outbound</span>
+                    <strong>
+                      {selected
+                        ? `${selected.fromCode} → ${selected.toCode} · ${selected.date} · ${formatPrice(selected.price)}`
+                        : "Choose an outbound flight below"}
+                    </strong>
+                  </div>
+                  <div className={`selection-slot${selectedReturn ? " filled" : ""}`}>
+                    <span className="label">Return</span>
+                    <strong>
+                      {selectedReturn
+                        ? `${selectedReturn.fromCode} → ${selectedReturn.toCode} · ${selectedReturn.date} · ${formatPrice(selectedReturn.price)}`
+                        : "Choose a return flight below"}
+                    </strong>
+                  </div>
+                  <div className="selection-checkout">
+                    <span className="label">Trip estimate</span>
+                    <strong>
+                      {formatPrice(
+                        (Number(selected?.price || 0) + Number(selectedReturn?.price || 0)) *
+                          Number(bookingForm.passengers || 1)
+                      )}
+                    </strong>
+                    <button
+                      className="btn primary"
+                      disabled={!selected || !selectedReturn}
+                      onClick={openRoundTripCheckout}
+                    >
+                      Continue to checkout
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {tripType === "round-trip" ? (
                 <>
                   <h3 className="leg-heading">
@@ -793,30 +1033,86 @@ export default function App() {
               </div>
             ) : (
               <div className="booking-list">
-                {bookings.map((b) => (
-                  <article className="booking-card" key={b.id}>
-                    <div className="booking-top">
-                      <div>
-                        <div className="booking-ref">{b.id}</div>
-                        <div className="booking-route">{b.from} ({b.fromCode || b.route.split(" - ")[0]}) → {b.to} ({b.toCode || b.route.split(" - ")[1]})</div>
-                        <div className="flight-meta">{b.airline} · {b.date} · {b.departure} - {b.arrival}</div>
+                {groupedBookings.map((group) => {
+                  if (group.tripId) {
+                    return (
+                      <article className="booking-card trip-card" key={group.key}>
+                        <div className="booking-top">
+                          <div>
+                            <div className="booking-ref">{group.tripId}</div>
+                            <div className="booking-route">
+                              Round trip · {group.legs[0]?.fromCode || group.legs[0]?.route?.split(" - ")[0]} ⇄{" "}
+                              {group.legs[0]?.toCode || group.legs[0]?.route?.split(" - ")[1]}
+                            </div>
+                            <div className="flight-meta">
+                              {group.legs.length} flights · {group.legs.filter((l) => l.status === "Confirmed").length} confirmed
+                            </div>
+                          </div>
+                          <span className="trip-badge">Round trip</span>
+                        </div>
+                        <div className="trip-legs">
+                          {group.legs.map((leg) => (
+                            <div className="trip-leg" key={leg.id}>
+                              <div className="trip-leg-head">
+                                <div>
+                                  <div className="leg-label">
+                                    {leg.leg === "outbound" ? "Outbound" : leg.leg === "return" ? "Return" : "Flight"} · {leg.id}
+                                  </div>
+                                  <div className="booking-route small-route">
+                                    {leg.from} ({leg.fromCode || leg.route?.split(" - ")[0]}) → {leg.to} ({leg.toCode || leg.route?.split(" - ")[1]})
+                                  </div>
+                                  <div className="flight-meta">{leg.airline} · {leg.date} · {leg.departure} - {leg.arrival}</div>
+                                </div>
+                                <span className={`status ${leg.status.toLowerCase()}`}>{leg.status}</span>
+                              </div>
+                              <div className="booking-details compact-details">
+                                <div><span className="label">Passenger</span><strong>{leg.customerName}</strong></div>
+                                <div><span className="label">Seats</span><strong>{leg.seats?.join(", ") || `${leg.passengers} seat(s)`}</strong></div>
+                              </div>
+                              {leg.status === "Confirmed" && (
+                                <div className="booking-actions">
+                                  <button className="btn danger" onClick={() => cancelBooking(leg.id)}>
+                                    Cancel {leg.leg === "return" ? "return" : "outbound"} leg
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                        <div className="total-row">
+                          <span>Trip total</span>
+                          <strong>{formatPrice(group.total)}</strong>
+                        </div>
+                      </article>
+                    );
+                  }
+
+                  const b = group.booking;
+                  return (
+                    <article className="booking-card" key={b.id}>
+                      <div className="booking-top">
+                        <div>
+                          <div className="booking-ref">{b.id}</div>
+                          <div className="booking-route">{b.from} ({b.fromCode || b.route.split(" - ")[0]}) → {b.to} ({b.toCode || b.route.split(" - ")[1]})</div>
+                          <div className="flight-meta">{b.airline} · {b.date} · {b.departure} - {b.arrival}</div>
+                        </div>
+                        <span className={`status ${b.status.toLowerCase()}`}>{b.status}</span>
                       </div>
-                      <span className={`status ${b.status.toLowerCase()}`}>{b.status}</span>
-                    </div>
-                    <div className="booking-details">
-                      <div><span className="label">Passenger</span><strong>{b.customerName}</strong></div>
-                      <div><span className="label">Email</span><strong>{b.email}</strong></div>
-                      <div><span className="label">Seats</span><strong>{b.seats?.join(", ") || `${b.passengers} seat(s)`}</strong></div>
-                      <div><span className="label">Total</span><strong>{formatPrice(b.total)}</strong></div>
-                      <div><span className="label">Payment</span><strong>{b.payment?.status || "Paid (demo)"}</strong></div>
-                    </div>
-                    {b.status === "Confirmed" && (
-                      <div className="booking-actions">
-                        <button className="btn danger" onClick={() => cancelBooking(b.id)}>Cancel booking</button>
+                      <div className="booking-details">
+                        <div><span className="label">Passenger</span><strong>{b.customerName}</strong></div>
+                        <div><span className="label">Email</span><strong>{b.email}</strong></div>
+                        <div><span className="label">Seats</span><strong>{b.seats?.join(", ") || `${b.passengers} seat(s)`}</strong></div>
+                        <div><span className="label">Total</span><strong>{formatPrice(b.total)}</strong></div>
+                        <div><span className="label">Payment</span><strong>{b.payment?.status || "Paid (demo)"}</strong></div>
                       </div>
-                    )}
-                  </article>
-                ))}
+                      {b.status === "Confirmed" && (
+                        <div className="booking-actions">
+                          <button className="btn danger" onClick={() => cancelBooking(b.id)}>Cancel booking</button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </section>
@@ -901,10 +1197,28 @@ export default function App() {
           <div className="modal modal-wide">
             <div className="modal-head">
               <div>
-                <p className="eyebrow">{bookingStep === 4 ? "Booking confirmed" : "Complete your booking"}</p>
-                <h2>{selected.from} to {selected.to}</h2>
+                <p className="eyebrow">
+                  {bookingStep === 4
+                    ? roundTrip ? "Round trip confirmed" : "Booking confirmed"
+                    : roundTrip ? "Complete your round trip" : "Complete your booking"}
+                </p>
+                <h2>
+                  {roundTrip
+                    ? `${selected.from} ⇄ ${selected.to}`
+                    : `${selected.from} to ${selected.to}`}
+                </h2>
                 <p className="muted">
-                  {selected.airline} · {selected.date} · {selected.departure} - {selected.arrival} · {formatPrice(selected.price)}/person
+                  {roundTrip && selectedReturn ? (
+                    <>
+                      <span>Outbound: {selected.airline} · {selected.date} · {selected.departure} - {selected.arrival}</span>
+                      <br />
+                      <span>Return: {selectedReturn.airline} · {selectedReturn.date} · {selectedReturn.departure} - {selectedReturn.arrival}</span>
+                    </>
+                  ) : (
+                    <span>
+                      {selected.airline} · {selected.date} · {selected.departure} - {selected.arrival} · {formatPrice(selected.price)}/person
+                    </span>
+                  )}
                 </p>
               </div>
               <button className="icon-btn" onClick={closeBooking} aria-label="Close">×</button>
@@ -941,7 +1255,7 @@ export default function App() {
                   <input
                     type="number"
                     min="1"
-                    max={selected.seatsAvailable}
+                    max={maxPassengers()}
                     value={bookingForm.passengers}
                     onChange={(e) => changePassengerCount(e.target.value)}
                     required
@@ -961,8 +1275,8 @@ export default function App() {
                   ))}
                 </div>
                 <div className="total-row">
-                  <span>Estimated total</span>
-                  <strong>{formatPrice(selected.price * Number(bookingForm.passengers || 1))}</strong>
+                  <span>Estimated total{roundTrip ? " (both flights)" : ""}</span>
+                  <strong>{formatPrice(checkoutTotal())}</strong>
                 </div>
                 <div className="modal-actions">
                   <button type="button" className="btn secondary" onClick={closeBooking}>Cancel</button>
@@ -973,10 +1287,34 @@ export default function App() {
 
             {bookingStep === 2 && (
               <div className="booking-form">
+                {roundTrip && (
+                  <div className="seat-tabs" aria-label="Choose seats for each leg">
+                    {["outbound", "return"].map((leg) => {
+                      const legFlight = leg === "outbound" ? selected : selectedReturn;
+                      const legDetails = leg === "outbound" ? bookingForm.passengerDetails : returnDetails;
+                      const legReady = legDetails.every((p) => p.seat);
+                      return (
+                        <button
+                          type="button"
+                          key={leg}
+                          className={`seat-tab${seatLeg === leg ? " active" : ""}`}
+                          onClick={() => setSeatLeg(leg)}
+                        >
+                          <span className="label">{leg === "outbound" ? "Outbound" : "Return"}</span>
+                          <strong>{legFlight ? `${legFlight.fromCode} → ${legFlight.toCode}` : ""}</strong>
+                          <small>{legReady ? "✓ Seats selected" : `${legDetails.filter((p) => p.seat).length}/${legDetails.length} seats`}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="seat-head">
                   <div>
-                    <h3>Choose your seats</h3>
-                    <p className="muted">Select one seat for each passenger.</p>
+                    <h3>Choose your {roundTrip ? `${seatLeg} seats` : "seats"}</h3>
+                    <p className="muted">
+                      Select one seat for each passenger
+                      {roundTrip ? ` on the ${seatLeg} flight.` : "."}
+                    </p>
                   </div>
                   <div className="seat-legend">
                     <span><i className="seat-dot available" /> Available</span>
@@ -994,9 +1332,9 @@ export default function App() {
                       <span className="seat-row-num">{row}</span>
                       {["A", "B", "C", "D"].map((letter) => {
                         const seat = `${row}${letter}`;
-                        const seatState = availableSeats.find((s) => s.seat === seat);
+                        const seatState = currentSeats().find((s) => s.seat === seat);
                         const taken = seatState?.taken || false;
-                        const selectedIndex = bookingForm.passengerDetails.findIndex((p) => p.seat === seat);
+                        const selectedIndex = currentDetails().findIndex((p) => p.seat === seat);
                         return (
                           <button
                             type="button"
@@ -1006,7 +1344,7 @@ export default function App() {
                             onClick={() => {
                               const target = selectedIndex >= 0
                                 ? selectedIndex
-                                : Math.max(0, bookingForm.passengerDetails.findIndex((p) => !p.seat));
+                                : Math.max(0, currentDetails().findIndex((p) => !p.seat));
                               toggleSeat(seat, target);
                             }}
                             title={`Seat ${seat}${taken ? " (taken)" : ""}`}
@@ -1019,7 +1357,7 @@ export default function App() {
                   ))}
                 </div>
                 <div className="passenger-seats">
-                  {bookingForm.passengerDetails.map((p, i) => (
+                  {currentDetails().map((p, i) => (
                     <div key={i}>
                       <span className="label">{p.name || `Passenger ${i + 1}`}</span>
                       <strong>{p.seat || "No seat selected"}</strong>
@@ -1027,8 +1365,21 @@ export default function App() {
                   ))}
                 </div>
                 <div className="modal-actions">
-                  <button type="button" className="btn secondary" onClick={() => setBookingStep(1)}>Back</button>
-                  <button type="button" className="btn primary" onClick={goToPayment}>Continue to payment</button>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    onClick={() => {
+                      if (roundTrip && seatLeg === "return") setSeatLeg("outbound");
+                      else setBookingStep(1);
+                    }}
+                  >
+                    Back
+                  </button>
+                  <button type="button" className="btn primary" onClick={continueFromSeats}>
+                    {roundTrip && seatLeg === "outbound" && returnDetails.some((p) => !p.seat)
+                      ? "Choose return seats"
+                      : "Continue to payment"}
+                  </button>
                 </div>
               </div>
             )}
@@ -1037,9 +1388,21 @@ export default function App() {
               <form className="booking-form" onSubmit={submitBooking}>
                 <div className="review-box">
                   <div><span className="label">Passengers</span><strong>{bookingForm.passengers}</strong></div>
-                  <div><span className="label">Seats</span><strong>{bookingForm.passengerDetails.map((p) => p.seat).join(", ")}</strong></div>
+                  <div>
+                    <span className="label">Outbound</span>
+                    <strong>
+                      {selected.fromCode} - {selected.toCode} · {bookingForm.passengerDetails.map((p) => p.seat).join(", ")}
+                    </strong>
+                  </div>
+                  {roundTrip && (
+                    <div>
+                      <span className="label">Return</span>
+                      <strong>
+                        {selectedReturn.fromCode} - {selectedReturn.toCode} · {returnDetails.map((p) => p.seat).join(", ")}
+                      </strong>
+                    </div>
+                  )}
                   <div><span className="label">Contact</span><strong>{bookingForm.email}</strong></div>
-                  <div><span className="label">Flight</span><strong>{selected.fromCode} - {selected.toCode}</strong></div>
                 </div>
                 <fieldset className="payment-options">
                   <legend>Payment method (demo)</legend>
@@ -1062,19 +1425,56 @@ export default function App() {
                   ))}
                 </fieldset>
                 <div className="total-row">
-                  <span>Total due</span>
-                  <strong>{formatPrice(selected.price * Number(bookingForm.passengers || 1))}</strong>
+                  <span>Total due{roundTrip ? " (both flights)" : ""}</span>
+                  <strong>{formatPrice(checkoutTotal())}</strong>
                 </div>
                 <div className="modal-actions">
                   <button type="button" className="btn secondary" onClick={() => setBookingStep(2)}>Back</button>
                   <button type="submit" className="btn primary" disabled={busy}>
-                    {busy ? "Confirming…" : `Pay ${formatPrice(selected.price * Number(bookingForm.passengers || 1))}`}
+                    {busy ? "Confirming…" : `Pay ${formatPrice(checkoutTotal())}`}
                   </button>
                 </div>
               </form>
             )}
 
-            {bookingStep === 4 && confirmedBooking && (
+            {bookingStep === 4 && confirmedTrip && (
+              <div className="confirmation">
+                <div className="confirmation-icon" aria-hidden="true">✓</div>
+                <h3>Round trip booked!</h3>
+                <p className="muted">
+                  Seats on both flights are reserved and a confirmation has been sent to {confirmedTrip.email}.
+                </p>
+                <div className="receipt trip-receipt">
+                  <div><span className="label">Trip reference</span><strong>{confirmedTrip.tripId}</strong></div>
+                  {[confirmedTrip.outbound, confirmedTrip.return].map((leg) => (
+                    <div className="receipt-leg" key={leg.id}>
+                      <div>
+                        <span className="label">{leg.leg === "outbound" ? "Outbound" : "Return"}</span>
+                        <strong>{leg.airline} · {leg.route}</strong>
+                      </div>
+                      <div><span className="label">Date</span><strong>{leg.date} · {leg.departure} - {leg.arrival}</strong></div>
+                      <div><span className="label">Seats</span><strong>{leg.seats.join(", ")}</strong></div>
+                      <div>
+                        <span className="label">Passengers</span>
+                        <strong>{leg.passengerDetails.map((p) => p.name).join(", ")}</strong>
+                      </div>
+                    </div>
+                  ))}
+                  <div>
+                    <span className="label">Paid</span>
+                    <strong>{formatPrice(confirmedTrip.total)} · {confirmedTrip.outbound.payment.method}</strong>
+                  </div>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" className="btn secondary" onClick={closeBooking}>Close</button>
+                  <button type="button" className="btn primary" onClick={() => { closeBooking(); setView("bookings"); }}>
+                    View my bookings
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {bookingStep === 4 && confirmedBooking && !confirmedTrip && (
               <div className="confirmation">
                 <div className="confirmation-icon" aria-hidden="true">✓</div>
                 <h3>You're booked!</h3>

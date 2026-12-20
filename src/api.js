@@ -44,6 +44,8 @@ export const api = {
   getBookings: () => request("/api/bookings"),
   createBooking: (payload) =>
     request("/api/bookings", { method: "POST", body: JSON.stringify(payload) }),
+  createRoundTripBooking: (payload) =>
+    request("/api/bookings/round-trip", { method: "POST", body: JSON.stringify(payload) }),
   cancelBooking: (id) =>
     request(`/api/bookings/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
 

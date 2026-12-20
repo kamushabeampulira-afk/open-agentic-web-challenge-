@@ -94,39 +94,38 @@ export function getBookings(userId) {
     : bookings.filter((b) => !b.userId);
 }
 
-export function createBooking(input, user) {
-  const data = read();
-  const flight = getFlights().find((f) => f.id === input.flightId);
-  if (!flight) throw new Error("Flight not found");
+function contactFrom(input) {
+  const email = String(input?.email || "").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Please enter a valid email address");
 
-  const passengers = Number(input.passengers);
-  if (!Number.isInteger(passengers) || passengers < 1 || passengers > flight.seatsAvailable) {
-    throw new Error(`You can book between 1 and ${flight.seatsAvailable} seat(s)`);
-  }
+  const paymentMethod = String(input?.paymentMethod || "card").trim().toLowerCase();
+  if (!["card", "paypal", "mobile"].includes(paymentMethod)) throw new Error("Unsupported payment method");
 
-  const passengerDetails = Array.isArray(input.passengerDetails)
-    ? input.passengerDetails.slice(0, passengers).map((p) => ({
+  return { email, paymentMethod };
+}
+
+function detailsFor(flightId, passengerDetails, passengers) {
+  const details = Array.isArray(passengerDetails)
+    ? passengerDetails.slice(0, passengers).map((p) => ({
         name: String(p?.name || "").trim(),
         seat: String(p?.seat || "").trim().toUpperCase(),
       }))
     : [];
 
-  if (passengerDetails.length !== passengers) throw new Error("Please provide details for every passenger");
-  if (passengerDetails.some((p) => !p.name)) throw new Error("Every passenger needs a name");
+  if (details.length !== passengers) throw new Error("Please provide details for every passenger");
+  if (details.some((p) => !p.name)) throw new Error("Every passenger needs a name");
 
-  const seats = passengerDetails.map((p) => p.seat);
-  const availableSeats = new Set(getSeats(flight.id).filter((s) => !s.taken).map((s) => s.seat));
-  if (new Set(seats).size !== seats.length || seats.some((s) => !availableSeats.has(s))) {
+  const seats = details.map((p) => p.seat);
+  const available = new Set(getSeats(flightId).filter((s) => !s.taken).map((s) => s.seat));
+  if (new Set(seats).size !== seats.length || seats.some((s) => !available.has(s))) {
     throw new Error("Please choose available, distinct seats for every passenger");
   }
 
-  const contactEmail = String(input.email || "").trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) throw new Error("Please enter a valid email address");
+  return { passengerDetails: details, seats };
+}
 
-  const paymentMethod = String(input.paymentMethod || "card").trim().toLowerCase();
-  if (!["card", "paypal", "mobile"].includes(paymentMethod)) throw new Error("Unsupported payment method");
-
-  const booking = {
+function makeLeg(flight, { passengers, passengerDetails, seats, email, paymentMethod, user, extra = {} }) {
+  return {
     id: "BK-" + Math.random().toString(36).slice(2, 8).toUpperCase(),
     userId: user?.id || null,
     flightId: flight.id,
@@ -145,14 +144,73 @@ export function createBooking(input, user) {
     payment: { method: paymentMethod, status: "Paid (demo)", last4: "4242" },
     total: flight.price * passengers,
     customerName: passengerDetails[0].name,
-    email: contactEmail,
+    email,
     status: "Confirmed",
     bookedAt: new Date().toISOString(),
+    ...extra,
   };
+}
 
+export function createBooking(input, user) {
+  const flight = getFlights().find((f) => f.id === input?.flightId);
+  if (!flight) throw new Error("Flight not found");
+
+  const passengers = Number(input.passengers);
+  if (!Number.isInteger(passengers) || passengers < 1 || passengers > flight.seatsAvailable) {
+    throw new Error(`You can book between 1 and ${flight.seatsAvailable} seat(s)`);
+  }
+
+  const { email, paymentMethod } = contactFrom(input);
+  const details = detailsFor(flight.id, input.passengerDetails, passengers);
+  const booking = makeLeg(flight, { passengers, ...details, email, paymentMethod, user });
+
+  const data = read();
   data.bookings = [booking, ...(data.bookings || [])];
   write(data);
   return booking;
+}
+
+export function createRoundTripBooking(input, user) {
+  const flights = getFlights();
+  const outbound = flights.find((f) => f.id === input?.outboundFlightId);
+  const returning = flights.find((f) => f.id === input?.returnFlightId);
+  if (!outbound || !returning) throw new Error("Outbound or return flight not found");
+  if (outbound.id === returning.id) throw new Error("Choose two different flights for a round trip");
+
+  const passengers = Number(input.passengers);
+  if (!Number.isInteger(passengers) || passengers < 1) throw new Error("Please book at least 1 seat");
+  if (passengers > outbound.seatsAvailable || passengers > returning.seatsAvailable) {
+    throw new Error("Not enough seats available on both flights");
+  }
+
+  const { email, paymentMethod } = contactFrom(input);
+  const outboundDetails = detailsFor(outbound.id, input.outboundPassengerDetails, passengers);
+  const returnDetails = detailsFor(returning.id, input.returnPassengerDetails, passengers);
+
+  const tripId = "TR-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+  const shared = { passengers, email, paymentMethod, user };
+  const outboundBooking = makeLeg(outbound, {
+    ...shared,
+    ...outboundDetails,
+    extra: { tripId, tripType: "round-trip", leg: "outbound" },
+  });
+  const returnBooking = makeLeg(returning, {
+    ...shared,
+    ...returnDetails,
+    extra: { tripId, tripType: "round-trip", leg: "return" },
+  });
+
+  const data = read();
+  data.bookings = [returnBooking, outboundBooking, ...(data.bookings || [])];
+  write(data);
+
+  return {
+    tripId,
+    outbound: outboundBooking,
+    return: returnBooking,
+    total: outboundBooking.total + returnBooking.total,
+    email,
+  };
 }
 
 export function cancelBooking(id, user) {

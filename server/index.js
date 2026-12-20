@@ -6,6 +6,7 @@ import {
   getSeats,
   getBookings,
   createBooking,
+  createRoundTripBooking,
   cancelBooking,
   addRating,
   signup,
@@ -85,6 +86,15 @@ app.post("/api/bookings", (req, res) => {
   try {
     const booking = createBooking(req.body || {}, currentUser(req));
     res.status(201).json(booking);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post("/api/bookings/round-trip", (req, res) => {
+  try {
+    const trip = createRoundTripBooking(req.body || {}, currentUser(req));
+    res.status(201).json(trip);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

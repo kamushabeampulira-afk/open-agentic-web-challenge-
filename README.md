@@ -11,7 +11,8 @@ SkyBook helps people:
 
 ## Demo features
 
-- Flight search and filters (from / to / date, one-way/round-trip)
+- Flight search and filters (from / to / date)
+- Functional round-trip search: outbound and matching return flights are shown as separate legs
 - Extra filters: airline, max price, departure time, minimum rating, stops
 - Sort by recommended, price, top rated, or seats
 - **Agentic Smart Flight Finder**: describe preferences in plain English (budget, rating, route, airline, time of day) and get ranked recommendations with reasons
@@ -100,7 +101,8 @@ server/
 
 ## Next steps / ideas
 
-- Add round-trip and multi-city search
+- Add multi-city search
+- Add combined round-trip booking (currently both legs are booked separately)
 - Add real payment provider integration
 - Deploy to a host that supports the Node server (Render/Railway/Fly.io)
 

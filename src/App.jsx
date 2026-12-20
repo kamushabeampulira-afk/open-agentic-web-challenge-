@@ -20,12 +20,194 @@ function formatPrice(n) {
   return `$${n.toLocaleString()}`;
 }
 
+function departureBucket(time) {
+  const hour = Number(String(time).split(":")[0]);
+  if (hour >= 5 && hour < 12) return "morning";
+  if (hour >= 12 && hour < 18) return "afternoon";
+  return "evening";
+}
+
+function matchesFlight(f, q, filters, reverse = false) {
+  const fromTerm = reverse ? q.to : q.from;
+  const toTerm = reverse ? q.from : q.to;
+  const matchFrom = fromTerm
+    ? f.from.toLowerCase().includes(fromTerm.toLowerCase()) ||
+      f.fromCode.toLowerCase().includes(fromTerm.toLowerCase())
+    : true;
+  const matchTo = toTerm
+    ? f.to.toLowerCase().includes(toTerm.toLowerCase()) ||
+      f.toCode.toLowerCase().includes(toTerm.toLowerCase())
+    : true;
+  const dateTerm = reverse ? q.returnDate : q.date;
+  const matchDate = dateTerm ? f.date === dateTerm : true;
+  const matchAirline = filters.airline ? f.airline === filters.airline : true;
+  const matchPrice = filters.maxPrice ? f.price <= Number(filters.maxPrice) : true;
+  const matchTime = filters.time === "any" ? true : departureBucket(f.departure) === filters.time;
+  const matchRating = filters.minRating ? f.rating >= Number(filters.minRating) : true;
+  const matchStops = filters.stops === "any"
+    ? true
+    : filters.stops === "nonstop"
+      ? f.stops === "Non-stop"
+      : f.stops !== "Non-stop";
+
+  return matchFrom && matchTo && matchDate && matchAirline &&
+    matchPrice && matchTime && matchRating && matchStops;
+}
+
+function sortFlights(list, sortBy) {
+  const sorted = [...list];
+  if (sortBy === "price-low") return sorted.sort((a, b) => a.price - b.price);
+  if (sortBy === "price-high") return sorted.sort((a, b) => b.price - a.price);
+  if (sortBy === "rating") return sorted.sort((a, b) => b.rating - a.rating);
+  if (sortBy === "seats") return sorted.sort((a, b) => b.seatsAvailable - a.seatsAvailable);
+  return sorted.sort((a, b) => b.rating * 20 - b.price / 50 - (a.rating * 20 - a.price / 50));
+}
+
 const emptyBooking = {
   email: "",
   passengers: 1,
   passengerDetails: [{ name: "", seat: "" }],
   paymentMethod: "card",
 };
+
+function FlightCard({
+  flight: f,
+  user,
+  busy,
+  reviewOpen,
+  reviews,
+  reviewForm,
+  onBook,
+  onToggleReviews,
+  onSubmitReview,
+  onReviewChange,
+}) {
+  return (
+    <Fragment>
+      <article className="flight-card">
+        <div className="flight-left">
+          <div className="airline-logo" aria-hidden="true">{f.logo}</div>
+          <div>
+            <div className="airline-name">{f.airline}</div>
+            <div className="flight-meta">{f.id} · {f.aircraft} · {f.stops}</div>
+          </div>
+        </div>
+
+        <div className="flight-route">
+          <div className="route-time">
+            <span className="time">{f.departure}</span>
+            <span className="code">{f.fromCode}</span>
+            <span className="city">{f.from}</span>
+          </div>
+          <div className="route-mid">
+            <span className="duration">{f.duration}</span>
+            <div className="route-line"><span className="plane">✈</span></div>
+            <span className="date">{f.date}</span>
+          </div>
+          <div className="route-time right">
+            <span className="time">{f.arrival}</span>
+            <span className="code">{f.toCode}</span>
+            <span className="city">{f.to}</span>
+          </div>
+        </div>
+
+        <div className="flight-right">
+          <div className="price">{formatPrice(f.price)}</div>
+          <div className="per">per person</div>
+          <div className="rating-row">
+            <Stars value={f.rating} />
+            <span className="rating-count">({f.ratingCount})</span>
+            {f.reviewCount > 0 && (
+              <span className="review-count">
+                {f.reviewCount} review{f.reviewCount === 1 ? "" : "s"}
+              </span>
+            )}
+          </div>
+          <div className={`seats ${f.seatsAvailable === 0 ? "soldout" : f.seatsAvailable < 10 ? "low" : ""}`}>
+            {f.seatsAvailable === 0
+              ? "Sold out"
+              : `${f.seatsAvailable} seat${f.seatsAvailable === 1 ? "" : "s"} left`}
+          </div>
+          <button
+            className="btn primary"
+            disabled={f.seatsAvailable === 0}
+            onClick={onBook}
+          >
+            {f.seatsAvailable === 0 ? "Unavailable" : "Book flight"}
+          </button>
+
+          <button className="reviews-trigger" onClick={onToggleReviews}>
+            💬 {reviewOpen === f.id ? "Hide reviews" : `Reviews (${f.reviewCount || 0})`}
+          </button>
+        </div>
+      </article>
+
+      {reviewOpen === f.id && (
+        <div className="reviews-panel">
+          <h4>Traveler reviews</h4>
+          {(reviews[f.id] || []).length === 0 ? (
+            <p className="muted small">No reviews yet. Be the first to share your experience.</p>
+          ) : (
+            <div className="review-list">
+              {(reviews[f.id] || []).map((r) => (
+                <article className="review-item" key={r.id}>
+                  <div className="review-item-top">
+                    <strong>{r.author}</strong>
+                    <span className="stars compact" aria-label={`Rating ${r.rating} out of 5`}>
+                      {"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}
+                    </span>
+                    <time>{new Date(r.createdAt).toLocaleDateString()}</time>
+                  </div>
+                  <p>{r.text}</p>
+                </article>
+              ))}
+            </div>
+          )}
+          <form className="review-form" onSubmit={onSubmitReview}>
+            <div className="review-form-row">
+              <label className="field">
+                <span>Your rating</span>
+                <select
+                  value={reviewForm.rating}
+                  onChange={(e) => onReviewChange({ rating: e.target.value })}
+                  required
+                >
+                  <option value="">Stars</option>
+                  {[5, 4, 3, 2, 1].map((n) => (
+                    <option key={n} value={n}>{n} ★</option>
+                  ))}
+                </select>
+              </label>
+              {!user && (
+                <label className="field">
+                  <span>Your name</span>
+                  <input
+                    value={reviewForm.author}
+                    onChange={(e) => onReviewChange({ author: e.target.value })}
+                    placeholder="Optional"
+                  />
+                </label>
+              )}
+            </div>
+            <label className="field">
+              <span>{user ? `Posting as ${user.name}` : "Your review"}</span>
+              <textarea
+                rows="3"
+                value={reviewForm.text}
+                onChange={(e) => onReviewChange({ text: e.target.value })}
+                placeholder="What was your experience like?"
+                required
+              />
+            </label>
+            <button className="btn primary small" disabled={busy}>
+              {busy ? "Posting…" : "Post review"}
+            </button>
+          </form>
+        </div>
+      )}
+    </Fragment>
+  );
+}
 
 export default function App() {
   const [flights, setFlights] = useState([]);
@@ -104,46 +286,50 @@ export default function App() {
     return Array.from(s).sort();
   }, [flights]);
 
-  function departureBucket(time) {
-    const hour = Number(String(time).split(":")[0]);
-    if (hour >= 5 && hour < 12) return "morning";
-    if (hour >= 12 && hour < 18) return "afternoon";
-    return "evening";
-  }
+  const filtered = useMemo(
+    () => sortFlights(flights.filter((f) => matchesFlight(f, query, filters)), sortBy),
+    [flights, query, filters, sortBy]
+  );
 
-  const filtered = useMemo(() => {
-    let list = flights.filter((f) => {
-      const matchFrom = query.from
-        ? f.from.toLowerCase().includes(query.from.toLowerCase()) ||
-          f.fromCode.toLowerCase().includes(query.from.toLowerCase())
-        : true;
-      const matchTo = query.to
-        ? f.to.toLowerCase().includes(query.to.toLowerCase()) ||
-          f.toCode.toLowerCase().includes(query.to.toLowerCase())
-        : true;
-      const matchDate = query.date ? f.date === query.date : true;
-      const matchAirline = filters.airline ? f.airline === filters.airline : true;
-      const matchPrice = filters.maxPrice ? f.price <= Number(filters.maxPrice) : true;
-      const matchTime = filters.time === "any" ? true : departureBucket(f.departure) === filters.time;
-      const matchRating = filters.minRating ? f.rating >= Number(filters.minRating) : true;
-      const matchStops = filters.stops === "any" ? true : filters.stops === "nonstop" ? f.stops === "Non-stop" : f.stops !== "Non-stop";
-
-      return matchFrom && matchTo && matchDate && matchAirline && matchPrice && matchTime && matchRating && matchStops;
-    });
-
-    if (sortBy === "price-low") list = [...list].sort((a, b) => a.price - b.price);
-    else if (sortBy === "price-high") list = [...list].sort((a, b) => b.price - a.price);
-    else if (sortBy === "rating") list = [...list].sort((a, b) => b.rating - a.rating);
-    else if (sortBy === "seats") list = [...list].sort((a, b) => b.seatsAvailable - a.seatsAvailable);
-    else list = [...list].sort((a, b) => b.rating * 20 - b.price / 50 - (a.rating * 20 - a.price / 50));
-
-    return list;
-  }, [flights, query, filters, sortBy]);
+  const returnFlights = useMemo(() => {
+    if (tripType !== "round-trip") return [];
+    return sortFlights(flights.filter((f) => matchesFlight(f, query, filters, true)), sortBy);
+  }, [flights, query, filters, sortBy, tripType]);
 
   function clearAll() {
     setQuery({ from: "", to: "", date: "", returnDate: "" });
     setFilters({ airline: "", maxPrice: "", time: "any", minRating: "", stops: "any" });
     setSortBy("recommended");
+  }
+
+  function renderFlightList(list, leg) {
+    if (list.length === 0) {
+      return (
+        <div className="empty">
+          <h3>No {leg} flights match your search</h3>
+          <p>Try different cities, dates, or clear the filters.</p>
+        </div>
+      );
+    }
+    return (
+      <div className="flight-list">
+        {list.map((f) => (
+          <FlightCard
+            key={f.id}
+            flight={f}
+            user={user}
+            busy={busy}
+            reviewOpen={reviewOpen}
+            reviews={reviews}
+            reviewForm={reviewForm}
+            onBook={() => openBooking(f)}
+            onToggleReviews={() => toggleReviews(f.id)}
+            onSubmitReview={(e) => submitReview(e, f.id)}
+            onReviewChange={(patch) => setReviewForm((prev) => ({ ...prev, ...patch }))}
+          />
+        ))}
+      </div>
+    );
   }
 
   async function openBooking(flight) {
@@ -537,7 +723,11 @@ export default function App() {
               <div className="results-head">
                 <div>
                   <h2>Available flights</h2>
-                  <p className="muted">{filtered.length} flight{filtered.length === 1 ? "" : "s"} found</p>
+                  <p className="muted">
+                    {filtered.length} outbound flight{filtered.length === 1 ? "" : "s"} found
+                    {tripType === "round-trip" &&
+                      ` · ${returnFlights.length} return flight${returnFlights.length === 1 ? "" : "s"} found`}
+                  </p>
                 </div>
                 <label className="sort">
                   <span>Sort by</span>
@@ -551,140 +741,22 @@ export default function App() {
                 </label>
               </div>
 
-              {filtered.length === 0 ? (
-                <div className="empty">
-                  <h3>No flights match your search</h3>
-                  <p>Try different cities or clear the date filter.</p>
-                </div>
+              {tripType === "round-trip" ? (
+                <>
+                  <h3 className="leg-heading">
+                    Outbound · {query.from || "Anywhere"} → {query.to || "Anywhere"}
+                    {query.date ? ` · ${query.date}` : ""}
+                  </h3>
+                  {renderFlightList(filtered, "outbound")}
+
+                  <h3 className="leg-heading return">
+                    Return · {query.to || "Anywhere"} → {query.from || "Anywhere"}
+                    {query.returnDate ? ` · ${query.returnDate}` : ""}
+                  </h3>
+                  {renderFlightList(returnFlights, "return")}
+                </>
               ) : (
-                <div className="flight-list">
-                  {filtered.map((f) => (
-                    <Fragment key={f.id}>
-                      <article className="flight-card">
-                      <div className="flight-left">
-                        <div className="airline-logo" aria-hidden="true">{f.logo}</div>
-                        <div>
-                          <div className="airline-name">{f.airline}</div>
-                          <div className="flight-meta">{f.id} · {f.aircraft} · {f.stops}</div>
-                        </div>
-                      </div>
-
-                      <div className="flight-route">
-                        <div className="route-time">
-                          <span className="time">{f.departure}</span>
-                          <span className="code">{f.fromCode}</span>
-                          <span className="city">{f.from}</span>
-                        </div>
-                        <div className="route-mid">
-                          <span className="duration">{f.duration}</span>
-                          <div className="route-line"><span className="plane">✈</span></div>
-                          <span className="date">{f.date}</span>
-                        </div>
-                        <div className="route-time right">
-                          <span className="time">{f.arrival}</span>
-                          <span className="code">{f.toCode}</span>
-                          <span className="city">{f.to}</span>
-                        </div>
-                      </div>
-
-                      <div className="flight-right">
-                        <div className="price">{formatPrice(f.price)}</div>
-                        <div className="per">per person</div>
-                        <div className="rating-row">
-                          <Stars value={f.rating} />
-                          <span className="rating-count">({f.ratingCount})</span>
-                          {f.reviewCount > 0 && (
-                            <span className="review-count">
-                              {f.reviewCount} review{f.reviewCount === 1 ? "" : "s"}
-                            </span>
-                          )}
-                        </div>
-                        <div className={`seats ${f.seatsAvailable === 0 ? "soldout" : f.seatsAvailable < 10 ? "low" : ""}`}>
-                          {f.seatsAvailable === 0
-                            ? "Sold out"
-                            : `${f.seatsAvailable} seat${f.seatsAvailable === 1 ? "" : "s"} left`}
-                        </div>
-                        <button
-                          className="btn primary"
-                          disabled={f.seatsAvailable === 0}
-                          onClick={() => openBooking(f)}
-                        >
-                          {f.seatsAvailable === 0 ? "Unavailable" : "Book flight"}
-                        </button>
-
-                        <button className="reviews-trigger" onClick={() => toggleReviews(f.id)}>
-                          💬 {reviewOpen === f.id ? "Hide reviews" : `Reviews (${f.reviewCount || 0})`}
-                        </button>
-
-                      </div>
-                      </article>
-
-                      {reviewOpen === f.id && (
-                        <div className="reviews-panel">
-                          <h4>Traveler reviews</h4>
-                          {(reviews[f.id] || []).length === 0 ? (
-                            <p className="muted small">No reviews yet. Be the first to share your experience.</p>
-                          ) : (
-                            <div className="review-list">
-                              {(reviews[f.id] || []).map((r) => (
-                                <article className="review-item" key={r.id}>
-                                  <div className="review-item-top">
-                                    <strong>{r.author}</strong>
-                                    <span className="stars compact" aria-label={`Rating ${r.rating} out of 5`}>
-                                      {"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}
-                                    </span>
-                                    <time>{new Date(r.createdAt).toLocaleDateString()}</time>
-                                  </div>
-                                  <p>{r.text}</p>
-                                </article>
-                              ))}
-                            </div>
-                          )}
-                          <form className="review-form" onSubmit={(e) => submitReview(e, f.id)}>
-                            <div className="review-form-row">
-                              <label className="field">
-                                <span>Your rating</span>
-                                <select
-                                  value={reviewForm.rating}
-                                  onChange={(e) => setReviewForm({ ...reviewForm, rating: e.target.value })}
-                                  required
-                                >
-                                  <option value="">Stars</option>
-                                  {[5, 4, 3, 2, 1].map((n) => (
-                                    <option key={n} value={n}>{n} ★</option>
-                                  ))}
-                                </select>
-                              </label>
-                              {!user && (
-                                <label className="field">
-                                  <span>Your name</span>
-                                  <input
-                                    value={reviewForm.author}
-                                    onChange={(e) => setReviewForm({ ...reviewForm, author: e.target.value })}
-                                    placeholder="Optional"
-                                  />
-                                </label>
-                              )}
-                            </div>
-                            <label className="field">
-                              <span>{user ? `Posting as ${user.name}` : "Your review"}</span>
-                              <textarea
-                                rows="3"
-                                value={reviewForm.text}
-                                onChange={(e) => setReviewForm({ ...reviewForm, text: e.target.value })}
-                                placeholder="What was your experience like?"
-                                required
-                              />
-                            </label>
-                            <button className="btn primary small" disabled={busy}>
-                              {busy ? "Posting…" : "Post review"}
-                            </button>
-                          </form>
-                        </div>
-                      )}
-                    </Fragment>
-                  ))}
-                </div>
+                renderFlightList(filtered, "flights")
               )}
             </section>
           </>

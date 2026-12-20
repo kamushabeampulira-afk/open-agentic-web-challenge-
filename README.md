@@ -5,8 +5,9 @@ A flight booking web app starter built for the [Cognizant Agentic Web Hackathon]
 SkyBook helps people:
 - **Browse available flights** (search by origin, destination, and date)
 - **Compare flights** by price, rating, and seat availability
-- **See ratings** from travelers to pick the right option
+- **See ratings and real reviews** from travelers to pick the right option
 - **Book flights** and manage bookings through a real API
+- **Create an account** to keep bookings and reviews tied to you
 
 ## Demo features
 
@@ -15,7 +16,8 @@ SkyBook helps people:
 - Sort by recommended, price, top rated, or seats
 - **Agentic Smart Flight Finder**: describe preferences in plain English (budget, rating, route, airline, time of day) and get ranked recommendations with reasons
 - Flight cards with route, times, duration, price, seats left, and ratings
-- Rate-a-flight control (saved by the API)
+- Traveler reviews with star ratings and comments (guests or logged-in users)
+- Lightweight accounts: sign up / log in, token sessions, per-user bookings
 - Richer 3-step booking flow:
   - Passenger details and contact email
   - Seat selection map with taken/available seats
@@ -64,7 +66,13 @@ Then open `http://localhost:4000`.
 | GET | `/api/health` | Health check |
 | GET | `/api/flights` | List flights with live ratings/seats |
 | GET | `/api/flights/:id/seats` | Seat map availability for a flight |
-| GET | `/api/bookings` | List bookings |
+| GET | `/api/flights/:id/reviews` | List reviews for a flight |
+| POST | `/api/flights/:id/reviews` | Add a review (`rating`, `text`, optional `author`) |
+| POST | `/api/auth/signup` | Create account (`name`, `email`, `password`) → `{ token, user }` |
+| POST | `/api/auth/login` | Log in (`email`, `password`) → `{ token, user }` |
+| POST | `/api/auth/logout` | Invalidate the current session token |
+| GET | `/api/auth/me` | Get the current user from `Authorization: Bearer <token>` |
+| GET | `/api/bookings` | List bookings (current user's bookings when logged in, guest bookings otherwise) |
 | POST | `/api/bookings` | Create booking (`flightId`, `passengers`, `email`, `paymentMethod`, `passengerDetails`) |
 | POST | `/api/bookings/:id/cancel` | Cancel a booking |
 | POST | `/api/flights/:id/ratings` | Add rating (`rating`: 1–5) |
@@ -84,18 +92,16 @@ src/
   main.jsx          # React entry point
 server/
   index.js          # Express API server + serves production build
+  auth.js           # Password hashing and session token helpers
   recommendations.js# Preference parsing + recommendation scoring
-  store.js          # Data/persistence helpers
+  store.js          # Data/persistence helpers (users, sessions, reviews, bookings)
   data/db.json      # Runtime data (gitignored)
 ```
 
 ## Next steps / ideas
 
-- Add user authentication
-- Add real reviews/comments (not just ratings)
 - Add round-trip and multi-city search
-- Add seat selection and payment flow
-- Add filters for airline, stops, price range, and departure time
+- Add real payment provider integration
 - Deploy to a host that supports the Node server (Render/Railway/Fly.io)
 
 ## Team

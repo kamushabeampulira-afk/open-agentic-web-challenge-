@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import "./App.css";
-import { api, clearToken, setToken } from "./api";
+import { api, clearToken, getToken, setToken } from "./api";
 import RecommendationsPanel from "./components/RecommendationsPanel";
 
 function Stars({ value }) {
@@ -70,7 +70,7 @@ export default function App() {
 
   useEffect(() => {
     async function init() {
-      if (api.getToken()) {
+      if (getToken()) {
         try {
           const me = await api.me();
           if (me.user) setUser(me.user);
@@ -148,7 +148,11 @@ export default function App() {
 
   async function openBooking(flight) {
     setSelected(flight);
-    setBookingForm(emptyBooking);
+    setBookingForm({
+      ...emptyBooking,
+      email: user?.email || "",
+      passengerDetails: [{ name: user?.name || "", seat: "" }],
+    });
     setBookingStep(1);
     setConfirmedBooking(null);
     setAvailableSeats([]);
@@ -555,7 +559,8 @@ export default function App() {
               ) : (
                 <div className="flight-list">
                   {filtered.map((f) => (
-                    <article className="flight-card" key={f.id}>
+                    <Fragment key={f.id}>
+                      <article className="flight-card">
                       <div className="flight-left">
                         <div className="airline-logo" aria-hidden="true">{f.logo}</div>
                         <div>
@@ -611,71 +616,73 @@ export default function App() {
                           💬 {reviewOpen === f.id ? "Hide reviews" : `Reviews (${f.reviewCount || 0})`}
                         </button>
 
-                        {reviewOpen === f.id && (
-                          <div className="reviews-panel">
-                            <h4>Traveler reviews</h4>
-                            {(reviews[f.id] || []).length === 0 ? (
-                              <p className="muted small">No reviews yet. Be the first to share your experience.</p>
-                            ) : (
-                              <div className="review-list">
-                                {(reviews[f.id] || []).map((r) => (
-                                  <article className="review-item" key={r.id}>
-                                    <div className="review-item-top">
-                                      <strong>{r.author}</strong>
-                                      <span className="stars compact" aria-label={`Rating ${r.rating} out of 5`}>
-                                        {"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}
-                                      </span>
-                                      <time>{new Date(r.createdAt).toLocaleDateString()}</time>
-                                    </div>
-                                    <p>{r.text}</p>
-                                  </article>
-                                ))}
-                              </div>
-                            )}
-                            <form className="review-form" onSubmit={(e) => submitReview(e, f.id)}>
-                              <div className="review-form-row">
-                                <label className="field">
-                                  <span>Your rating</span>
-                                  <select
-                                    value={reviewForm.rating}
-                                    onChange={(e) => setReviewForm({ ...reviewForm, rating: e.target.value })}
-                                    required
-                                  >
-                                    <option value="">Stars</option>
-                                    {[5, 4, 3, 2, 1].map((n) => (
-                                      <option key={n} value={n}>{n} ★</option>
-                                    ))}
-                                  </select>
-                                </label>
-                                {!user && (
-                                  <label className="field">
-                                    <span>Your name</span>
-                                    <input
-                                      value={reviewForm.author}
-                                      onChange={(e) => setReviewForm({ ...reviewForm, author: e.target.value })}
-                                      placeholder="Optional"
-                                    />
-                                  </label>
-                                )}
-                              </div>
-                              <label className="field">
-                                <span>{user ? `Posting as ${user.name}` : "Your review"}</span>
-                                <textarea
-                                  rows="3"
-                                  value={reviewForm.text}
-                                  onChange={(e) => setReviewForm({ ...reviewForm, text: e.target.value })}
-                                  placeholder="What was your experience like?"
-                                  required
-                                />
-                              </label>
-                              <button className="btn primary small" disabled={busy}>
-                                {busy ? "Posting…" : "Post review"}
-                              </button>
-                            </form>
-                          </div>
-                        )}
                       </div>
-                    </article>
+                      </article>
+
+                      {reviewOpen === f.id && (
+                        <div className="reviews-panel">
+                          <h4>Traveler reviews</h4>
+                          {(reviews[f.id] || []).length === 0 ? (
+                            <p className="muted small">No reviews yet. Be the first to share your experience.</p>
+                          ) : (
+                            <div className="review-list">
+                              {(reviews[f.id] || []).map((r) => (
+                                <article className="review-item" key={r.id}>
+                                  <div className="review-item-top">
+                                    <strong>{r.author}</strong>
+                                    <span className="stars compact" aria-label={`Rating ${r.rating} out of 5`}>
+                                      {"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}
+                                    </span>
+                                    <time>{new Date(r.createdAt).toLocaleDateString()}</time>
+                                  </div>
+                                  <p>{r.text}</p>
+                                </article>
+                              ))}
+                            </div>
+                          )}
+                          <form className="review-form" onSubmit={(e) => submitReview(e, f.id)}>
+                            <div className="review-form-row">
+                              <label className="field">
+                                <span>Your rating</span>
+                                <select
+                                  value={reviewForm.rating}
+                                  onChange={(e) => setReviewForm({ ...reviewForm, rating: e.target.value })}
+                                  required
+                                >
+                                  <option value="">Stars</option>
+                                  {[5, 4, 3, 2, 1].map((n) => (
+                                    <option key={n} value={n}>{n} ★</option>
+                                  ))}
+                                </select>
+                              </label>
+                              {!user && (
+                                <label className="field">
+                                  <span>Your name</span>
+                                  <input
+                                    value={reviewForm.author}
+                                    onChange={(e) => setReviewForm({ ...reviewForm, author: e.target.value })}
+                                    placeholder="Optional"
+                                  />
+                                </label>
+                              )}
+                            </div>
+                            <label className="field">
+                              <span>{user ? `Posting as ${user.name}` : "Your review"}</span>
+                              <textarea
+                                rows="3"
+                                value={reviewForm.text}
+                                onChange={(e) => setReviewForm({ ...reviewForm, text: e.target.value })}
+                                placeholder="What was your experience like?"
+                                required
+                              />
+                            </label>
+                            <button className="btn primary small" disabled={busy}>
+                              {busy ? "Posting…" : "Post review"}
+                            </button>
+                          </form>
+                        </div>
+                      )}
+                    </Fragment>
                   ))}
                 </div>
               )}
@@ -691,7 +698,7 @@ export default function App() {
                 <p className="muted">
                   {user
                     ? "Your booked flights are saved to your account."
-                    : "Guest bookings are saved on this device. Log in to keep them with your account."}
+                    : "Guest bookings are stored without an account. Log in to keep new bookings with your account."}
                 </p>
               </div>
             </div>

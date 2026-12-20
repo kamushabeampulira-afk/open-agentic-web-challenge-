@@ -89,7 +89,9 @@ export function getSeats(flightId) {
 
 export function getBookings(userId) {
   const bookings = read().bookings || [];
-  return userId ? bookings.filter((b) => b.userId === userId) : bookings;
+  return userId
+    ? bookings.filter((b) => b.userId === userId)
+    : bookings.filter((b) => !b.userId);
 }
 
 export function createBooking(input, user) {
@@ -157,7 +159,8 @@ export function cancelBooking(id, user) {
   const data = read();
   const booking = (data.bookings || []).find((b) => b.id === id);
   if (!booking) throw new Error("Booking not found");
-  if (user && booking.userId && booking.userId !== user.id) throw new Error("Not allowed to cancel this booking");
+  if (user && booking.userId !== user.id) throw new Error("Not allowed to cancel this booking");
+  if (!user && booking.userId) throw new Error("Log in to cancel this booking");
   if (booking.status === "Cancelled") throw new Error("Booking is already cancelled");
 
   booking.status = "Cancelled";
